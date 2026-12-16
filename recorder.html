@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ckb" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تۆمارکردنی دەنگی پیتەکان</title>
+<style>
+body{margin:0;background:#eff6ff;color:#0f172a;font:600 16px system-ui,Tahoma,sans-serif;padding:14px;text-align:center}
+#gl{font:700 90px/1.5 'Amiri Quran','Traditional Arabic',serif;color:#1E40AF}
+#hn{font-size:22px;color:#059669}
+button,select{font:700 16px system-ui;border:0;border-radius:14px;padding:14px;margin:5px;background:#e2e8f0;color:#0f172a}
+button:disabled{opacity:.4}
+#rec{background:#dc2626;color:#fff;width:100%;font-size:20px}
+#sv{background:#059669;color:#fff}
+#ex{background:#1E40AF;color:#fff;width:100%}
+</style>
+</head>
+<body>
+<h3>🎙 تۆمارکردنی دەنگی پیتەکان</h3>
+<div id="pt"></div>
+<select id="jp"></select>
+<div id="gl"></div>
+<div id="hn"></div>
+<button id="rec">🎙 تۆمارکردن</button>
+<div id="st"></div>
+<button id="pl">▶ بیستنەوە</button><button id="sv">✔ پاشەکەوت + دواتر</button><br>
+<button id="pv">→ پێشوو</button><button id="nx">دواتر ←</button>
+<button id="ex">⬇ دابەزاندنی sounds.json</button>
+<script>
+const LTR=[...'أبتثجحخدذرزسشصضطظعغفقكلمنهوي','ء'];
+const KINDS=[['n','ناوی پیتەکە',''],['a','فەتحە','\u064E'],['i','کەسرە','\u0650'],['u','زەممە','\u064F'],['s','سکوون','\u0652'],['x','شەددە','\u0651\u064E'],['ma','مەدی فەتحە','\u064E\u0627'],['mi','مەدی کەسرە','\u0650\u064A'],['mu','مەدی زەممە','\u064F\u0648'],['ta','تەنوینی فەتحە','\u064B'],['ti','تەنوینی کەسرە','\u064D'],['tu','تەنوینی زەممە','\u064C']];
+const ITEMS=[];
+LTR.forEach((L,li)=>KINDS.forEach(([k,n,m])=>{
+ const A=L==='أ'?'ا':L;
+ let g=L+m;
+ if(k==='s'||k==='x')g='أَ'+A+m; else if(k==='ma')g=A+m; else if(k==='ta')g=(L==='أ'||L==='ء')?'ا\u064B':L+'\u0627\u064B';
+ ITEMS.push({key:li+k,g,n})}));
+const N=ITEMS.length,$=i=>document.getElementById(i);
+let db=null,saved={},i=0,pend=null,mr=null,stream=null;
+const open=(name)=>new Promise(ok=>{try{const q=indexedDB.open(name,1);q.onupgradeneeded=()=>q.result.createObjectStore('c');q.onsuccess=()=>ok(q.result);q.onerror=()=>ok(null)}catch(e){ok(null)}});
+const readAll=d=>new Promise(ok=>{if(!d)return ok({});try{const o={},q=d.transaction('c').objectStore('c').openCursor();q.onsuccess=()=>{const c=q.result;if(c){o[c.key]=c.value;c.continue()}else ok(o)};q.onerror=()=>ok(o)}catch(e){ok({})}});
+function draw(){const it=ITEMS[i];$('gl').textContent=it.g;$('hn').textContent=it.n;
+ $('pt').textContent=Object.keys(saved).length+' / '+N+' تۆمارکراوە — ئێستا: '+(i+1);
+ $('jp').value=Math.floor(i/KINDS.length);pend=null;$('sv').disabled=true;$('pl').disabled=!saved[it.key];$('ex').disabled=!Object.keys(saved).length;
+ $('st').textContent=saved[it.key]?'✔ پێشتر تۆمارکراوە':''}
+LTR.forEach((L,li)=>$('jp').add(new Option('پیتی '+L,li)));
+$('jp').onchange=e=>{i=e.target.value*KINDS.length;draw()};
+$('pv').onclick=()=>{i=(i+N-1)%N;draw()};$('nx').onclick=()=>{i=(i+1)%N;draw()};
+$('pl').onclick=()=>new Audio(pend||saved[ITEMS[i].key]).play().catch(()=>$('st').textContent='دەنگەکە لێنەدرا');
+$('rec').onclick=async()=>{
+ if(mr&&mr.state==='recording'){mr.stop();return}
+ try{stream=stream||await navigator.mediaDevices.getUserMedia({audio:true})}
+ catch(e){$('st').textContent='ڕێگە بە میکرۆفۆن بدە (Allow).';return}
+ const chunks=[],at=i;mr=new MediaRecorder(stream);mr.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+ mr.onstop=()=>{$('rec').textContent='🎙 تۆمارکردن';const r=new FileReader();
+  r.onload=()=>{if(at!==i)return;pend=r.result.replace(/^data:[^,]*;base64,/,'data:audio/webm;base64,');$('sv').disabled=false;$('pl').disabled=false;$('st').textContent='بیبیسە، ئەگەر باش بوو ✔ دابگرە'};
+  r.readAsDataURL(new Blob(chunks,{type:mr.mimeType}))};
+ mr.start();$('rec').textContent='⏹ وەستان';$('st').textContent='خەریکی تۆمارکردنە…'};
+$('sv').onclick=()=>{if(!pend)return;const k=ITEMS[i].key;saved[k]=pend;if(db)db.transaction('c','readwrite').objectStore('c').put(pend,k);if(i<N-1)i++;draw()};
+$('ex').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(saved)],{type:'application/json'}));a.download='sounds.json';document.body.appendChild(a);a.click();a.remove()};
+(async()=>{const old=await readAll(await open('nuri-tanween'));db=await open('nuri-sounds');saved=Object.assign(old,await readAll(db));draw()})();
+</script>
+</body>
+</html>
