@@ -1,0 +1,6 @@
+{
+  "name": "نووری قورئان",
+  "description": "ئەپی فێربوونی خوێندنەوەی قورئانی پیرۆز و پیتە عەرەبییەکان بە شێوازی نوێی فەتحە و کەسرە و زەممە و سکوون و شەددە",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
