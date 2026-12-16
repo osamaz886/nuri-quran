@@ -1,0 +1,790 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { QURAN_API, RECITERS } from '../data/quranData';
+import type { KurdishToken, Lang, QuranWord, SurahChapter } from '../types/quran';
+import {
+  type ActiveAudioHandle,
+  type SegItem,
+  detectWordOnsets,
+  estimateWordWeights,
+  fetchAyahAudioTiming,
+  getActiveAudioHandle,
+  getAudioToken,
+  getEveryAyahUrl,
+  nextAudioToken,
+  playAyahAudio,
+  playQuranWordAudio,
+  stopAllAudio,
+  unlockAudio,
+} from '../utils/audioEngine';
+import { T } from '../utils/i18n';
+import { arabicToKurdishTokens } from '../utils/kurdishPhonetics';
+import { fetchCachedJson, toKurdishNum } from '../utils/storage';
+import { KurdishRichText } from './KurdishRichText';
+
+const RepeatIcon: React.FC<{ mode: number }> = ({ mode }) =>
+  mode < 3 ? (
+    <svg
+      viewBox="0 0 24 24"
+      width="24"
+      height="24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="m17 2 4 4-4 4" />
+      <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+      <path d="m7 22-4-4 4-4" />
+      <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+      {mode > 0 && (
+        <text
+          x="12"
+          y="15.5"
+          textAnchor="middle"
+          fontSize="10"
+          fontWeight="800"
+          fill="currentColor"
+          stroke="none"
+        >
+          {mode === 1 ? '2' : '3'}
+        </text>
+      )}
+    </svg>
+  ) : (
+    <span className="text-lg font-extrabold">∞</span>
+  );
+
+interface PracticeViewProps {
+  chaps: SurahChapter[];
+  surah: number;
+  ayah: number;
+  reciter: number;
+  lang: Lang;
+  done: Record<string, number>;
+  active: boolean;
+  onSelectSurah: (s: number) => void;
+  onSelectAyah: (a: number) => void;
+  onSelectReciter: (r: number) => void;
+  onMarkDone: (s: number, a: number) => void;
+  onToast: (msg: string) => void;
+}
+
+export const PracticeView: React.FC<PracticeViewProps> = ({
+  chaps,
+  surah,
+  ayah,
+  reciter,
+  lang,
+  done,
+  active,
+  onSelectSurah,
+  onSelectAyah,
+  onSelectReciter,
+  onMarkDone,
+  onToast,
+}) => {
+  const [words, setWords] = useState<QuranWord[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [activeWordIdx, setActiveWordIdx] = useState<number | null>(null);
+  const [repeatMode, setRepeatMode] = useState(0); // 0=1x, 1=2x, 2=3x, 3=continuous
+  const [wordByWord, setWordByWord] = useState(false);
+  const [speed, setSpeed] = useState<1 | 0.75 | 0.5>(1);
+  const [statusMsg, setStatusMsg] = useState('');
+  const [isDoneBanner, setIsDoneBanner] = useState(false);
+
+  const ayahRef = useRef<HTMLDivElement>(null);
+  const trRef = useRef<HTMLDivElement>(null);
+  const rafRef = useRef<number>(0);
+
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
+  const repeatRef = useRef(repeatMode);
+  repeatRef.current = repeatMode;
+  const wbwRef = useRef(wordByWord);
+  wbwRef.current = wordByWord;
+  const reciterRef = useRef(reciter);
+  reciterRef.current = reciter;
+
+  const autoContinueRef = useRef<{ surah: number; ayah: number; pending: boolean }>({
+    surah,
+    ayah,
+    pending: false,
+  });
+
+  const chap = useMemo(() => chaps.find((c) => c.id === surah), [chaps, surah]);
+  const totalAyahs = chap?.verses_count || 7;
+
+  useEffect(() => {
+    setIsDoneBanner(Boolean(done[`${surah}:${ayah}`]));
+  }, [done, surah, ayah]);
+
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    setLoading(true);
+    setError(false);
+    setWords([]);
+    setActiveWordIdx(null);
+    fetchCachedJson<{ verse?: { words?: QuranWord[] } }>(
+      `${QURAN_API}/verses/by_key/${surah}:${ayah}?words=true&word_fields=text_uthmani`
+    )
+      .then((data) => {
+        if (cancelled) return;
+        const wList = (data.verse?.words || []).filter((w) => w.char_type_name === 'word');
+        setWords(wList);
+        setLoading(false);
+        if (ayahRef.current) ayahRef.current.scrollTop = 0;
+        if (trRef.current) trRef.current.scrollTop = 0;
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setError(true);
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, surah, ayah]);
+
+  useEffect(() => {
+    if (!active) {
+      cancelAnimationFrame(rafRef.current);
+      autoContinueRef.current.pending = false;
+      setPlaying(false);
+      setActiveWordIdx(null);
+    }
+  }, [active]);
+
+  // Auto-scroll both Arabic ayah and Kurdish transliteration to follow the highlighted word
+  useEffect(() => {
+    if (activeWordIdx === null || activeWordIdx < 0) return;
+    for (const container of [ayahRef.current, trRef.current]) {
+      if (!container) continue;
+      const el = container.querySelector<HTMLElement>(`[data-i="${activeWordIdx}"]`);
+      if (el && container.scrollHeight > container.clientHeight + 4) {
+        const cr = container.getBoundingClientRect();
+        const er = el.getBoundingClientRect();
+        container.scrollTo({
+          top: container.scrollTop + (er.top - cr.top) - (container.clientHeight - er.height) / 2,
+          behavior: 'smooth',
+        });
+      }
+    }
+  }, [activeWordIdx]);
+
+  const kurdishTokens: KurdishToken[][] = useMemo(() => {
+    if (!words.length) return [];
+    return arabicToKurdishTokens(words.map((w) => w.text_uthmani || w.text || ''));
+  }, [words]);
+
+  const showBasmalaHeader = useMemo(() => {
+    if (surah === 9 || surah === 1 || ayah !== 1 || !words.length) return false;
+    const first = (words[0]?.text_uthmani || words[0]?.text || '').replace(/\s/g, '');
+    return !first.startsWith('بِسْمِ');
+  }, [ayah, surah, words]);
+
+  const stopPlayback = useCallback(() => {
+    cancelAnimationFrame(rafRef.current);
+    autoContinueRef.current.pending = false;
+    stopAllAudio();
+    setPlaying(false);
+    setActiveWordIdx(null);
+    setStatusMsg('');
+  }, []);
+
+  const handleNextAyah = useCallback(() => {
+    stopPlayback();
+    if (ayah < totalAyahs) {
+      onSelectAyah(ayah + 1);
+    } else if (surah < 114) {
+      onSelectSurah(surah + 1);
+      onSelectAyah(1);
+    }
+  }, [ayah, onSelectAyah, onSelectSurah, stopPlayback, surah, totalAyahs]);
+
+  const handlePrevAyah = useCallback(() => {
+    stopPlayback();
+    if (ayah > 1) {
+      onSelectAyah(ayah - 1);
+    } else if (surah > 1) {
+      const prevChap = chaps.find((c) => c.id === surah - 1);
+      onSelectSurah(surah - 1);
+      onSelectAyah(prevChap?.verses_count || 1);
+    }
+  }, [ayah, chaps, onSelectAyah, onSelectSurah, stopPlayback, surah]);
+
+  const startWordTracker = useCallback(
+    (
+      handle: ActiveAudioHandle,
+      segs: SegItem[],
+      token: number,
+      wordList: QuranWord[],
+      kToks: KurdishToken[][],
+      streamRange?: { s: number; e: number }
+    ) => {
+      cancelAnimationFrame(rafRef.current);
+      if (!wordList.length) return;
+
+      const weights =
+        kToks.length === wordList.length
+          ? kToks.map(
+              (toks) => toks.reduce((sum, tk) => sum + tk.t.length + (tk.c === 'md' ? 3 : tk.c === 'gh' ? 1 : 0), 0) || 1
+            )
+          : estimateWordWeights(wordList.map((w) => w.text_uthmani || w.text || ''));
+      const totalW = weights.reduce((a, b) => a + b, 0) || 1;
+
+      const buildProportional = (startMs: number, endMs: number): number[] => {
+        let acc = 0;
+        return weights.map((w) => {
+          const t = startMs + (acc / totalW) * (endMs - startMs);
+          acc += w;
+          return t;
+        });
+      };
+
+      const buildFromSegments = (durationMs: number): number[] => {
+        const n = weights.length;
+        const starts: (number | null)[] = Array(n).fill(null);
+        for (const seg of segs) {
+          if (seg.i >= 0 && seg.i < n) {
+            if (starts[seg.i] === null || seg.s < starts[seg.i]!) {
+              starts[seg.i] = seg.s;
+            }
+          }
+        }
+        if (starts[0] === null) starts[0] = 0;
+        for (let i = 1; i < n; i++) {
+          if (starts[i] !== null && starts[i]! > starts[i - 1]!) continue;
+          let j = i + 1;
+          while (j < n && !(starts[j] !== null && starts[j]! > starts[i - 1]!)) j++;
+          const targetEnd = j < n ? starts[j]! : Math.max(durationMs || 0, starts[i - 1]! + 600 * (n - i + 1));
+          let subW = 0;
+          for (let k = i - 1; k < j; k++) subW += weights[k];
+          let acc = weights[i - 1];
+          for (let k = i; k < j; k++) {
+            starts[k] = starts[i - 1]! + ((targetEnd - starts[i - 1]!) * acc) / (subW || 1);
+            acc += weights[k];
+          }
+          i = j - 1;
+        }
+        const ends: (number | null)[] = Array(n).fill(null);
+        for (const seg of segs) {
+          if (seg.i >= 0 && seg.i < n && (ends[seg.i] === null || seg.e > ends[seg.i]!)) {
+            ends[seg.i] = seg.e;
+          }
+        }
+        const resolved = starts.map((v) => v ?? 0);
+        for (let i = 1; i < n; i++) {
+          const prevEnd = ends[i - 1];
+          if (prevEnd !== null && prevEnd > resolved[i] && prevEnd - resolved[i] < 900) {
+            resolved[i] = prevEnd;
+          }
+          if (resolved[i] < resolved[i - 1]) resolved[i] = resolved[i - 1];
+        }
+        return resolved;
+      };
+
+      let timeline: number[] | null = null;
+      let probingOnsets = false;
+      let lastIdx = -1;
+      const latencyMs = handle._wa ? 35 : 210;
+
+      const tick = () => {
+        if (token !== getAudioToken() || getActiveAudioHandle() !== handle || handle.ended) return;
+        const curMs = handle.currentTime * 1000;
+        if (streamRange && curMs > streamRange.e + 400) return;
+
+        if (!timeline && !probingOnsets && Number.isFinite(handle.duration) && handle.duration > 0) {
+          if (segs.length > 0) {
+            timeline = buildFromSegments(handle.duration * 1000);
+          } else if (streamRange) {
+            timeline = buildProportional(streamRange.s, streamRange.e);
+          } else if (handle.src) {
+            probingOnsets = true;
+            detectWordOnsets(handle.src, weights)
+              .then((detected) => {
+                timeline = detected || buildProportional(0, handle.duration * 1000);
+              })
+              .catch(() => {
+                timeline = buildProportional(0, handle.duration * 1000);
+              });
+          } else {
+            timeline = buildProportional(0, handle.duration * 1000);
+          }
+        }
+
+        if (timeline && curMs > 0) {
+          const tAdj = curMs - latencyMs;
+          let idx = 0;
+          while (idx < timeline.length - 1 && tAdj >= timeline[idx + 1]) idx++;
+          if (idx !== lastIdx) {
+            lastIdx = lastIdx >= 0 && idx > lastIdx + 1 ? lastIdx + 1 : idx;
+            setActiveWordIdx(lastIdx);
+          }
+        }
+
+        rafRef.current = requestAnimationFrame(tick);
+      };
+
+      rafRef.current = requestAnimationFrame(tick);
+    },
+    []
+  );
+
+  const playBasmalaIfNeeded = useCallback(async (recId: number, token: number, rate: number) => {
+    try {
+      const timing = await fetchAyahAudioTiming(recId, 1, 1);
+      if (token !== getAudioToken()) return;
+      const ok = await playAyahAudio(timing, token, rate);
+      if (ok || token !== getAudioToken()) return;
+      const fb = getEveryAyahUrl(7, 1, 1);
+      if (fb && fb !== timing.url) {
+        await playAyahAudio({ url: fb, seg: [] }, token, rate);
+      }
+    } catch {
+      // ignore basmalah fetch failure
+    }
+  }, []);
+
+  const playWordAt = useCallback(
+    async (idx: number) => {
+      if (!words[idx]) return;
+      unlockAudio();
+      cancelAnimationFrame(rafRef.current);
+      autoContinueRef.current.pending = false;
+      const tok = nextAudioToken();
+      const loops = repeatRef.current === 1 ? 2 : repeatRef.current === 2 ? 3 : 1;
+      setPlaying(false);
+      setActiveWordIdx(idx);
+      const recName = RECITERS.find(([id]) => id === reciterRef.current)?.[1] || '';
+      setStatusMsg(`🔊 ${recName}`);
+      const w = words[idx];
+      for (let r = 0; r < loops; r++) {
+        if (tok !== getAudioToken()) return;
+        setActiveWordIdx(idx);
+        const ok = await playQuranWordAudio({
+          wordIdx: idx,
+          surah,
+          ayah,
+          wordText: w.text_uthmani || w.text || '',
+          words,
+          wbwUrl: w.audio_url,
+          reciterId: reciterRef.current,
+          token: tok,
+          rate: speedRef.current,
+        });
+        if (tok !== getAudioToken()) return;
+        if (!ok) {
+          setActiveWordIdx(null);
+          setStatusMsg(T('دەنگی ئەم وشەیە بارنەبوو — ئینتەرنێتەکەت بپشکنە', lang));
+          return;
+        }
+        if (loops > 1 && r < loops - 1) {
+          await new Promise((res) => setTimeout(res, 450));
+        }
+      }
+      if (tok !== getAudioToken()) return;
+      setActiveWordIdx(null);
+      setStatusMsg('');
+    },
+    [ayah, lang, surah, words]
+  );
+
+  const playFullAyah = useCallback(
+    async (overrideReciter?: number) => {
+      unlockAudio();
+      cancelAnimationFrame(rafRef.current);
+      autoContinueRef.current.pending = false;
+      const rec = overrideReciter ?? reciterRef.current;
+      const tok = nextAudioToken();
+      setPlaying(true);
+      setStatusMsg(`🔊 ${T('گوێ بگرە…', lang)}`);
+      const loops = repeatRef.current === 1 ? 2 : repeatRef.current === 2 ? 3 : 1;
+
+      if (showBasmalaHeader) {
+        await playBasmalaIfNeeded(rec, tok, speedRef.current);
+        if (tok !== getAudioToken()) return;
+        await new Promise((r) => setTimeout(r, 350));
+        if (tok !== getAudioToken()) return;
+      }
+
+      if (wbwRef.current && words.length > 0) {
+        for (let r = 0; r < loops; r++) {
+          for (let i = 0; i < words.length; i++) {
+            if (tok !== getAudioToken()) return;
+            setActiveWordIdx(i);
+            const w = words[i];
+            const ok = await playQuranWordAudio({
+              wordIdx: i,
+              surah,
+              ayah,
+              wordText: w.text_uthmani || w.text || '',
+              words,
+              wbwUrl: w.audio_url,
+              reciterId: rec,
+              token: tok,
+              rate: speedRef.current,
+            });
+            if (!ok || tok !== getAudioToken()) {
+              setPlaying(false);
+              setActiveWordIdx(null);
+              if (!ok && tok === getAudioToken()) {
+                setStatusMsg(T('دەنگی ئەم وشەیە بارنەبوو — ئینتەرنێتەکەت بپشکنە', lang));
+              }
+              return;
+            }
+          }
+        }
+        setPlaying(false);
+        setActiveWordIdx(null);
+        setStatusMsg('');
+        if (repeatRef.current === 3 && tok === getAudioToken()) {
+          if (ayah < totalAyahs) {
+            autoContinueRef.current = { surah, ayah: ayah + 1, pending: true };
+            onSelectAyah(ayah + 1);
+          } else {
+            onToast(T('کۆتایی سورەت — بەردەوام تەواو بوو ✓', lang));
+          }
+        }
+        return;
+      }
+
+      try {
+        const timing = await fetchAyahAudioTiming(rec, surah, ayah);
+        for (let r = 0; r < loops; r++) {
+          if (tok !== getAudioToken()) return;
+          setActiveWordIdx(0);
+          const streamRange =
+            timing.stream && timing.s !== undefined && timing.e !== undefined
+              ? { s: timing.s, e: timing.e }
+              : undefined;
+          const ok = await playAyahAudio(timing, tok, speedRef.current, (handle, segs) => {
+            startWordTracker(handle, segs, tok, words, kurdishTokens, streamRange);
+          });
+          cancelAnimationFrame(rafRef.current);
+          if (!ok || tok !== getAudioToken()) {
+            setPlaying(false);
+            setActiveWordIdx(null);
+            if (!ok && tok === getAudioToken()) {
+              setStatusMsg('');
+              onToast(T('دەنگی ئەم قاریە بارنەبوو', lang));
+            }
+            return;
+          }
+          if (loops > 1 && r < loops - 1) {
+            await new Promise((res) => setTimeout(res, 450));
+          }
+        }
+        setPlaying(false);
+        setActiveWordIdx(null);
+        setStatusMsg('');
+        if (repeatRef.current === 3 && tok === getAudioToken()) {
+          if (ayah < totalAyahs) {
+            autoContinueRef.current = { surah, ayah: ayah + 1, pending: true };
+            onSelectAyah(ayah + 1);
+          } else {
+            onToast(T('کۆتایی سورەت — بەردەوام تەواو بوو ✓', lang));
+          }
+        }
+      } catch {
+        if (tok === getAudioToken()) {
+          setPlaying(false);
+          setActiveWordIdx(null);
+          setStatusMsg('');
+          onToast(T('بارنەبوو. ئینتەرنێتەکەت بپشکنە.', lang));
+        }
+      }
+    },
+    [
+      ayah,
+      kurdishTokens,
+      lang,
+      onSelectAyah,
+      onToast,
+      playBasmalaIfNeeded,
+      showBasmalaHeader,
+      startWordTracker,
+      surah,
+      totalAyahs,
+      words,
+    ]
+  );
+
+  // Trigger continuous playback only once the next ayah's words have finished loading
+  useEffect(() => {
+    const pending = autoContinueRef.current;
+    if (
+      active &&
+      pending.pending &&
+      pending.surah === surah &&
+      pending.ayah === ayah &&
+      !loading &&
+      words.length > 0 &&
+      repeatRef.current === 3
+    ) {
+      autoContinueRef.current.pending = false;
+      playFullAyah();
+    }
+  }, [active, ayah, loading, playFullAyah, surah, words]);
+
+  const cycleRepeat = () => {
+    const next = (repeatMode + 1) % 4;
+    setRepeatMode(next);
+    if (next === 0) onToast(T('دووبارەکردنەوە کوژایەوە', lang));
+    else if (next === 1) onToast(T('هەر وشە یان ئایەتێک دوو جار دەخوێنرێت', lang));
+    else if (next === 2) onToast(T('هەر وشە یان ئایەتێک سێ جار دەخوێنرێت', lang));
+    else onToast(T('خوێندنەوەی بەردەوام: ئایەت بە دوای ئایەتدا هەتا کۆتایی سورەت', lang));
+  };
+
+  const handleMarkDone = () => {
+    onMarkDone(surah, ayah);
+    setIsDoneBanner(true);
+    onToast(`${T('✓ ئافەرین!', lang)} (${surah}:${ayah})`);
+  };
+
+  return (
+    <section>
+      {/* Surah + Ayah Selectors */}
+      <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <select
+          value={surah}
+          onChange={(e) => {
+            stopPlayback();
+            onSelectSurah(Number(e.target.value));
+            onSelectAyah(1);
+          }}
+          aria-label="Surah"
+          className="min-h-[46px] w-full rounded-full border-0 bg-white px-4 py-2.5 text-sm font-bold text-[#0f2a5c] shadow-sm outline-none"
+        >
+          {chaps.map((c) => (
+            <option key={c.id} value={c.id}>
+              {toKurdishNum(c.id)}. {c.name_arabic} ({c.name_simple})
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={ayah}
+          onChange={(e) => {
+            stopPlayback();
+            onSelectAyah(Number(e.target.value));
+          }}
+          aria-label="Ayah"
+          className="min-h-[46px] w-full rounded-full border-0 bg-white px-4 py-2.5 text-sm font-bold text-[#0f2a5c] shadow-sm outline-none"
+        >
+          {Array.from({ length: totalAyahs }, (_, i) => i + 1).map((n) => (
+            <option key={n} value={n}>
+              {T('ئایەتی', lang)} {toKurdishNum(n)} / {toKurdishNum(totalAyahs)}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* Ayah Card */}
+      <div className="mb-3 rounded-[24px] bg-[var(--card)] p-4 shadow-[0_10px_30px_rgba(10,30,90,0.22)] sm:p-5">
+        {showBasmalaHeader && (
+          <div className="ar mb-2 text-center text-[30px] leading-[1.9] text-[#1e40af]">
+            بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ
+          </div>
+        )}
+
+        {surah === 9 && ayah === 1 && (
+          <div className="mb-3 rounded-[14px] border border-[#f59e0b] bg-[#fef3c7] px-3 py-2.5 text-center text-sm leading-[1.7] font-extrabold text-[#92400e]">
+            ⚠️ ئەم سورەتە بەسمەلەی نییە
+            <br />
+            <span className="text-xs font-semibold">
+              تەنها سورەتە کە بەسمەلەی نییە - بە بَرَاءَةٌ دەست پێدەکات
+            </span>
+          </div>
+        )}
+
+        <div
+          id="ayah"
+          ref={ayahRef}
+          className="ar flex max-h-[34dvh] flex-wrap content-start justify-center gap-x-1.5 gap-y-0.5 overflow-y-auto overscroll-contain text-center text-[34px] leading-[2.3] sm:text-[38px]"
+        >
+          {loading ? (
+            <span className="nt py-6 text-base font-bold text-[var(--mut)]">{T('چاوەڕێ بکە…', lang)}</span>
+          ) : error ? (
+            <span className="nt py-6 text-base font-bold text-rose-700">
+              {T('بارنەبوو. ئینتەرنێتەکەت بپشکنە.', lang)}
+            </span>
+          ) : (
+            <>
+              {words.map((w, idx) => {
+                const txt = w.text_uthmani || w.text || '';
+                const badge = (idx > 0 && /^ٱ/.test(txt) ? '↪' : '') + (idx === words.length - 1 ? '⏸' : '');
+                return (
+                  <span
+                    key={idx}
+                    data-i={idx}
+                    data-f={badge || undefined}
+                    onClick={() => playWordAt(idx)}
+                    className={`w-token touch-manipulation ${activeWordIdx === idx ? 'on' : ''}`}
+                  >
+                    {txt}
+                  </span>
+                );
+              })}
+              {words.length > 0 && (
+                <span className="inline-flex items-center">
+                  <b className="mk">
+                    <i>{toKurdishNum(ayah)}</i>
+                  </b>
+                </span>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Kurdish Transliteration */}
+        <div
+          id="tr"
+          ref={trRef}
+          dir="rtl"
+          className="mt-2 max-h-[16dvh] min-h-[34px] overflow-y-auto overscroll-contain border-t-2 border-dashed border-[#dbe4f5] pt-2 text-center text-2xl leading-[2] font-extrabold text-[var(--g1)]"
+        >
+          {kurdishTokens.map((toks, idx) => (
+            <React.Fragment key={idx}>
+              <span
+                data-i={idx}
+                onClick={() => playWordAt(idx)}
+                className={`inline-block cursor-pointer touch-manipulation rounded-lg px-1.5 transition ${
+                  activeWordIdx === idx ? 'bg-[#cffafe] ring-2 ring-[var(--hl)]' : ''
+                }`}
+              >
+                <KurdishRichText tokens={toks} />
+              </span>{' '}
+            </React.Fragment>
+          ))}
+        </div>
+
+        {statusMsg && (
+          <div className="mt-1.5 flex min-h-[28px] items-center justify-center gap-2 font-extrabold text-[var(--mut)]">
+            {statusMsg}
+          </div>
+        )}
+
+        <div dir="rtl" className="mt-2 text-center text-xs font-bold text-[var(--mut)]">
+          <span className="text-[#16a34a]">● غونە (ں)</span> &nbsp;
+          <span className="text-[#f97316]">● مەد (ـ)</span> &nbsp;
+          <span className="text-[#7c3aed]">● قەڵقەڵە</span> &nbsp;
+          <span>
+            <span className="sd">&nbsp;پّ&nbsp;</span> {T('= پیتەکە توند بخوێنە', lang)}
+          </span>
+        </div>
+
+        {isDoneBanner && (
+          <div className="mt-3 text-center">
+            <span className="inline-block rounded-xl bg-[#d1fae5] px-4 py-1.5 text-sm font-extrabold text-[#047857]">
+              {T('✓ ئافەرین!', lang)}
+            </span>
+            <button
+              type="button"
+              onClick={handleNextAyah}
+              className="mx-auto mt-2 block min-h-[44px] cursor-pointer rounded-full border-0 bg-[var(--em)] px-6 py-2.5 text-[16px] font-extrabold text-white"
+            >
+              {T('ئایەتی دواتر ←', lang)}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Player Controls */}
+      <div className="mt-2 flex items-center justify-around">
+        <button
+          type="button"
+          onClick={cycleRepeat}
+          aria-pressed={repeatMode > 0}
+          aria-label="دووبارەکردنەوە"
+          className={`grid h-[50px] w-[50px] cursor-pointer place-items-center rounded-full border-0 text-xl text-[var(--ink)] ${
+            repeatMode > 0 ? 'bg-[#cffafe] outline-2 outline-[var(--hl)]' : 'bg-[#fef08a]'
+          }`}
+        >
+          <RepeatIcon mode={repeatMode} />
+        </button>
+
+        <button
+          type="button"
+          onClick={handlePrevAyah}
+          aria-label="ئایەتی پێشوو"
+          className="h-[50px] w-[50px] cursor-pointer rounded-full border-0 bg-[#fbcfe8] text-xl text-[var(--ink)]"
+        >
+          ⏭
+        </button>
+
+        <button
+          type="button"
+          onClick={() => (playing ? stopPlayback() : playFullAyah())}
+          aria-label="Play or pause"
+          className="h-[72px] w-[72px] cursor-pointer rounded-full border-0 bg-[var(--em)] text-3xl text-white shadow-[0_8px_20px_rgba(16,185,129,0.5)]"
+        >
+          {playing ? '⏸' : '▶'}
+        </button>
+
+        <button
+          type="button"
+          onClick={handleNextAyah}
+          aria-label="ئایەتی دواتر"
+          className="h-[50px] w-[50px] cursor-pointer rounded-full border-0 bg-[#bbf7d0] text-xl text-[var(--ink)]"
+        >
+          ⏮
+        </button>
+      </div>
+
+      {/* Reciter Picker */}
+      <select
+        value={reciter}
+        onChange={(e) => {
+          const next = Number(e.target.value);
+          onSelectReciter(next);
+          if (playing) setTimeout(() => playFullAyah(next), 30);
+        }}
+        aria-label="Reciter"
+        className="mt-3.5 mb-3 min-h-[46px] w-full rounded-full border-0 bg-white px-4 py-2.5 text-sm font-bold text-[#0f2a5c] shadow-sm outline-none"
+      >
+        {RECITERS.map(([id, name]) => (
+          <option key={id} value={id}>
+            {name}
+          </option>
+        ))}
+      </select>
+
+      {/* Practice Utility Row */}
+      <div className="flex flex-wrap items-center justify-around gap-2">
+        <button
+          type="button"
+          onClick={() => setWordByWord((w) => !w)}
+          className={`min-h-[44px] cursor-pointer rounded-full border-0 px-4 text-sm font-extrabold text-[var(--ink)] ${
+            wordByWord ? 'bg-[#cffafe] outline-2 outline-[var(--hl)]' : 'bg-[#ddd6fe]'
+          }`}
+        >
+          {T('وشە بە وشە: ', lang)}
+          {T(wordByWord ? 'بەڵێ' : 'نا', lang)}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSpeed((s) => (s === 1 ? 0.75 : s === 0.75 ? 0.5 : 1))}
+          className="min-h-[44px] cursor-pointer rounded-full border-0 bg-[#fed7aa] px-4 text-sm font-extrabold text-[var(--ink)]"
+        >
+          {T('خێرایی ', lang)}
+          {speed}x
+        </button>
+
+        <button
+          type="button"
+          onClick={handleMarkDone}
+          className="min-h-[44px] cursor-pointer rounded-full border-0 bg-[#bfdbfe] px-4 text-sm font-extrabold text-[var(--ink)]"
+        >
+          {T('خوێندم ✓', lang)}
+        </button>
+      </div>
+    </section>
+  );
+};

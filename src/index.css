@@ -1,0 +1,181 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: 'NoorQuran';
+  src: url('/fonts/NoorQuran.woff') format('woff');
+  font-display: swap;
+}
+
+:root {
+  --g1: #1e40af;
+  --g2: #38bdf8;
+  --em: #10b981;
+  --card: rgba(255, 255, 255, 0.95);
+  --ink: #0f2a5c;
+  --mut: #5b6f95;
+  --hl: #22d3ee;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  color: var(--ink);
+  background: linear-gradient(180deg, var(--g1) 0%, var(--g2) 100%) fixed;
+  font-family: 'Vazirmatn', system-ui, -apple-system, sans-serif;
+}
+
+.ar {
+  font-feature-settings: "liga" 1, "calt" 1;
+  direction: rtl;
+  unicode-bidi: isolate;
+  font-family: 'NoorQuran', 'Amiri Quran', 'Traditional Arabic', serif;
+}
+
+.nt {
+  unicode-bidi: isolate;
+}
+
+.md {
+  color: #ea580c;
+}
+
+.gh {
+  color: #16a34a;
+}
+
+.ql {
+  color: #7c3aed;
+}
+
+.sd {
+  background: #e9d5ff;
+  border-radius: 6px;
+}
+
+.mk {
+  vertical-align: middle;
+  color: #047857;
+  direction: rtl;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin: 0 6px;
+  font: 800 14px/1 'Vazirmatn', sans-serif;
+  display: inline-grid;
+  position: relative;
+}
+
+.mk::before,
+.mk::after {
+  content: "";
+  background: #ecfdf5;
+  border: 2px solid #10b981;
+  border-radius: 5px;
+  position: absolute;
+  inset: 3px;
+}
+
+.mk::after {
+  background: transparent;
+  border-color: #34d399;
+  transform: rotate(45deg);
+}
+
+.mk i {
+  z-index: 1;
+  background: #fff;
+  border: 1.5px solid #059669;
+  border-radius: 50%;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  font-size: 11px;
+  font-style: normal;
+  display: grid;
+  position: relative;
+}
+
+.w-token {
+  cursor: pointer;
+  border-radius: 14px;
+  padding: 0 10px 30px;
+  transition: background 0.2s, box-shadow 0.2s;
+  position: relative;
+}
+
+.w-token.on {
+  box-shadow: 0 0 0 2px var(--hl), 0 0 18px rgba(34, 211, 238, 0.7);
+  background: rgba(34, 211, 238, 0.28);
+}
+
+.w-token[data-f]::before {
+  content: attr(data-f);
+  color: #64748b;
+  pointer-events: none;
+  direction: ltr;
+  font: 700 15px/1 sans-serif;
+  position: absolute;
+  top: 2px;
+  right: 50%;
+  transform: translate(50%);
+}
+
+.sl {
+  color: #94a3b8;
+  opacity: 0.78;
+  font-style: normal;
+}
+
+.sx {
+  opacity: 0.65;
+  font-style: normal;
+}
+
+@keyframes exmRingPop {
+  0% {
+    opacity: 0;
+    transform: scale(1.3);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.exm-ring-anim {
+  animation: 0.28s cubic-bezier(0.22, 1, 0.36, 1) exmRingPop;
+}
+
+@keyframes mup {
+  0% {
+    opacity: 0;
+    transform: translateY(36px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.drawer-anim {
+  animation: 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) mup;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
