@@ -24,7 +24,7 @@ self.addEventListener('fetch', (event) => {
   // Leave audio and anything outside our own origin completely alone.
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
-  const ownClip = url.pathname.includes('/audio/harakat/');
+  const ownClip = (url.pathname.includes('/audio/harakat/') || url.pathname.includes('/audio/madd/'));
   if (!ownClip) {
     if (req.headers.has('range')) return;
     if (req.destination === 'audio' || req.destination === 'video') return;

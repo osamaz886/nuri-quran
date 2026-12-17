@@ -86,11 +86,29 @@ const RECORDED_SYLLABLES: Record<string, string> = {
   '\u0622': '/aa.mp3', // آ (ئا) — long alif, TTS read it as the letter name
 };
 
+const MADD_MARKS: Record<string, string> = { '\u064E\u0627': 'aa', '\u0650\u064A': 'ii', '\u064F\u0648': 'uu' };
+
+// Long vowels (letter + fatha+alif / kasra+ya / damma+waw) from stretched recorded clips, so TTS never adds extra words
+function getMaddClipUrl(text: string): string | null {
+  const chars = Array.from(text);
+  if (chars.length !== 3) return null;
+  const kind = MADD_MARKS[chars[1] + chars[2]];
+  if (!kind) return null;
+  const idx = LETTERS.indexOf(chars[0] === '\u0627' ? '\u0623' : chars[0]);
+  if (idx < 0) return null;
+  return `/audio/madd/${String(idx).padStart(2, '0')}-${kind}.mp3`;
+}
+
 export async function playCleanArabicText(text: string, rate = 0.92): Promise<boolean> {
   const token = nextAudioToken();
   const recorded = RECORDED_SYLLABLES[text];
   if (recorded) {
     if (await playDecodedOrElementUrl(`rec:${text}`, recorded, token, 1)) return true;
+    if (token !== getAudioToken()) return false;
+  }
+  const maddUrl = getMaddClipUrl(text);
+  if (maddUrl) {
+    if (await playDecodedOrElementUrl(`madd:${text}`, maddUrl, token, 1)) return true;
     if (token !== getAudioToken()) return false;
   }
   const ttsUrl = `/api/tts?q=${encodeURIComponent(text)}`;
