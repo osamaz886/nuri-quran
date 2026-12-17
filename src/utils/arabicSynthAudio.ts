@@ -60,8 +60,21 @@ export function speakArabicNativeIfAvailable(text: string, rate = 0.8): Promise<
   });
 }
 
+// Recorded human voice for syllables that the TTS engine mispronounces (files in public/)
+const RECORDED_SYLLABLES: Record<string, string> = {
+  '\u062C\u064E': '/ja.mp3', // جَ
+  '\u0628\u064F': '/bu.mp3', // بُ
+  '\u0628\u064F\u0648': '/buu.mp3', // بُو
+  '\u063A\u064F\u0648': '/ghuu.mp3', // غُو
+};
+
 export async function playCleanArabicText(text: string, rate = 0.92): Promise<boolean> {
   const token = nextAudioToken();
+  const recorded = RECORDED_SYLLABLES[text];
+  if (recorded) {
+    if (await playDecodedOrElementUrl(`rec:${text}`, recorded, token, 1)) return true;
+    if (token !== getAudioToken()) return false;
+  }
   const ttsUrl = `/api/tts?q=${encodeURIComponent(text)}`;
   const ok = await playDecodedOrElementUrl(`tts:${text}`, ttsUrl, token, rate);
   if (ok) return true;
