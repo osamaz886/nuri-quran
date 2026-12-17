@@ -467,13 +467,14 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
         const timing = await fetchAyahAudioTiming(rec, surah, ayah);
         for (let r = 0; r < loops; r++) {
           if (tok !== getAudioToken()) return;
-          setActiveWordIdx(0);
+          setActiveWordIdx(rec === 12 ? 0 : null);
           const streamRange =
             timing.stream && timing.s !== undefined && timing.e !== undefined
               ? { s: timing.s, e: timing.e }
               : undefined;
           const ok = await playAyahAudio(timing, tok, speedRef.current, (handle, segs) => {
-            startWordTracker(handle, segs, tok, words, kurdishTokens, streamRange);
+            // Word-by-word follow highlight only for Husary (Muallim / slow teaching).
+            if (rec === 12) startWordTracker(handle, segs, tok, words, kurdishTokens, streamRange);
           });
           cancelAnimationFrame(rafRef.current);
           if (!ok || tok !== getAudioToken()) {

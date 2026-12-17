@@ -1,9 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { QURAN_API } from '../data/quranData';
+import React from 'react';
 import type { Lang, SurahChapter } from '../types/quran';
-import { fetchAyahAudioTiming } from '../utils/audioEngine';
 import { T } from '../utils/i18n';
-import { fetchCachedJson, store, toKurdishNum } from '../utils/storage';
 
 interface SettingsMenuDrawerProps {
   open: boolean;
@@ -19,118 +16,8 @@ export const SettingsMenuDrawer: React.FC<SettingsMenuDrawerProps> = ({
   onClose,
   lang,
   onChangeLang,
-  chaps,
-  reciter,
 }) => {
-  const [textCacheStatus, setTextCacheStatus] = useState('');
-  const [audioTarget, setAudioTarget] = useState('short');
-  const [audioCacheStatus, setAudioCacheStatus] = useState('');
-  const [downloading, setDownloading] = useState(false);
-
-  useEffect(() => {
-    if (!chaps.length) return;
-    const offv = store.get<Record<number, number>>('offv', {});
-    const cachedCount = chaps.reduce((sum, c) => sum + (offv[c.id] ? c.verses_count : 0), 0);
-    const totalCount = chaps.reduce((sum, c) => sum + c.verses_count, 0);
-    if (totalCount > 0 && cachedCount >= totalCount) {
-      setTextCacheStatus(T('هەموو ئایەتەکان داگیراون.', lang));
-    }
-  }, [chaps, lang]);
-
   if (!open) return null;
-
-  const downloadOfflineText = async () => {
-    if (!chaps.length || !navigator.onLine) {
-      setTextCacheStatus(T('ئینتەرنێتەکەت بپشکنە و دووبارە هەوڵ بدەرەوە.', lang));
-      return;
-    }
-    const offv = store.get<Record<number, number>>('offv', {});
-    let count = 0;
-    for (const c of chaps) {
-      if (offv[c.id]) {
-        count += c.verses_count;
-        continue;
-      }
-      setTextCacheStatus(`${T('داگیراوە', lang)}: ${toKurdishNum(count)} / ٦٢٣٦`);
-      try {
-        await fetchCachedJson(`${QURAN_API}/verses/by_chapter/${c.id}?fields=text_uthmani&per_page=300`);
-        offv[c.id] = 1;
-        store.set('offv', offv);
-        count += c.verses_count;
-      } catch {
-        setTextCacheStatus(T('ئینتەرنێتەکەت بپشکنە و دووبارە هەوڵ بدەرەوە.', lang));
-        return;
-      }
-    }
-    setTextCacheStatus(T('هەموو ئایەتەکان داگیراون.', lang));
-  };
-
-  const downloadOfflineAudio = async () => {
-    if (downloading) return;
-    if (!chaps.length || !navigator.onLine) {
-      setAudioCacheStatus(T('ئینتەرنێتەکەت بپشکنە و دووبارە هەوڵ بدەرەوە.', lang));
-      return;
-    }
-    if (!('caches' in window)) {
-      setAudioCacheStatus('Cache API بەردەست نییە');
-      return;
-    }
-    const list =
-      audioTarget === 'all'
-        ? chaps
-        : audioTarget === 'short'
-          ? chaps.filter((c) => c.id >= 93)
-          : chaps.filter((c) => c.id === Number(audioTarget));
-
-    const total = list.reduce((acc, c) => acc + c.verses_count, 0);
-    const offa = store.get<Record<string, number>>('offa2', {});
-    let doneCount = 0;
-    let totalMb = 0;
-    setDownloading(true);
-    const fmtMb = (n: number) => toKurdishNum((Math.round(n * 10) / 10).toFixed(1));
-
-    try {
-      const cache = await caches.open('noori-audio-v1');
-      for (const chap of list) {
-        const key = `${reciter}:${chap.id}`;
-        if (offa[key]) {
-          doneCount += chap.verses_count;
-          totalMb += Number(offa[key]) || 0;
-          setAudioCacheStatus(`${T('داگیراوە', lang)}: ${toKurdishNum(doneCount)} / ${toKurdishNum(total)} — ${fmtMb(totalMb)} MB`);
-          continue;
-        }
-        let chapMb = 0;
-        for (let a = 1; a <= chap.verses_count; a += 3) {
-          await Promise.all(
-            [a, a + 1, a + 2]
-              .filter((x) => x <= chap.verses_count)
-              .map(async (x) => {
-                const timing = await fetchAyahAudioTiming(reciter, chap.id, x);
-                if (await caches.match(timing.url, { ignoreVary: true })) return;
-                const res = await fetch(timing.url);
-                if (!res.ok) throw new Error('fetch');
-                const copy = res.clone();
-                const ab = await res.arrayBuffer();
-                if (!ab.byteLength) throw new Error('empty');
-                await cache.put(timing.url, copy);
-                chapMb += ab.byteLength / 1048576;
-              })
-          );
-          setAudioCacheStatus(
-            `${T('داگیراوە', lang)}: ${toKurdishNum(doneCount + Math.min(a + 2, chap.verses_count))} / ${toKurdishNum(total)} — ${fmtMb(totalMb + chapMb)} MB`
-          );
-        }
-        offa[key] = Math.max(chapMb, 0.01);
-        store.set('offa2', offa);
-        doneCount += chap.verses_count;
-        totalMb += chapMb;
-      }
-      setAudioCacheStatus(`${T('هەموو ئایەتەکان داگیراون.', lang)} (${fmtMb(totalMb)} MB)`);
-    } catch {
-      setAudioCacheStatus(T('ئینتەرنێتەکەت بپشکنە و دووبارە هەوڵ بدەرەوە.', lang));
-    }
-    setDownloading(false);
-  };
 
   return (
     <div
@@ -180,49 +67,6 @@ export const SettingsMenuDrawer: React.FC<SettingsMenuDrawerProps> = ({
             بادینی
           </button>
         </div>
-
-        {/* Offline Text */}
-        <button
-          type="button"
-          onClick={downloadOfflineText}
-          className="mb-2 flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2.5 rounded-2xl border-2 border-[#bfdbfe] bg-white p-3 text-sm font-extrabold text-[var(--ink)]"
-        >
-          <span>📶</span>
-          <span>{T('داگرتنی هەموو ئایەتەکان بۆ بێ ئینتەرنێت', lang)}</span>
-        </button>
-        {textCacheStatus && (
-          <div className="mb-3 text-center text-xs font-bold text-[var(--mut)]">{textCacheStatus}</div>
-        )}
-
-        {/* Offline Audio */}
-        <div className="mt-3 mb-2 flex items-center gap-2 font-extrabold text-[#1e40af]">
-          <span>🎧</span>
-          <span>{T('دەنگ بۆ بێ ئینتەرنێت', lang)}</span>
-        </div>
-        <select
-          value={audioTarget}
-          onChange={(e) => setAudioTarget(e.target.value)}
-          className="mb-2 min-h-[46px] w-full rounded-2xl border-2 border-[#bfdbfe] bg-white px-3 py-2 text-sm font-extrabold text-[var(--ink)]"
-        >
-          <option value="short">{T('سورەتە کورتەکان (٩٣–١١٤)', lang)}</option>
-          <option value="all">{T('هەموو قورئان (گەورەیە)', lang)}</option>
-          {chaps.map((c) => (
-            <option key={c.id} value={String(c.id)}>
-              {c.id}. {c.name_arabic}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          onClick={downloadOfflineAudio}
-          className="mb-2 flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2.5 rounded-2xl border-2 border-[#bfdbfe] bg-white p-3 text-sm font-extrabold text-[var(--ink)]"
-        >
-          <span>🎧</span>
-          <span>{T('داگرتنی دەنگ', lang)}</span>
-        </button>
-        {audioCacheStatus && (
-          <div className="mb-3 text-center text-xs font-bold text-[var(--mut)]">{audioCacheStatus}</div>
-        )}
 
         {/* Contact & Review */}
         <div className="mt-3 mb-2 flex items-center gap-2 font-extrabold text-[#1e40af]">
