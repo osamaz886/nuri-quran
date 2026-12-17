@@ -77,7 +77,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="ar-name truncate text-2xl text-[var(--ink)]">{chap.name_arabic}</span>
+                    <span className="ar-name min-w-0 py-1 text-xl leading-[2.4] text-[var(--ink)]">{chap.name_arabic}</span>
                     <span className="text-xs font-extrabold text-[var(--mut)]">
                       {toKurdishNum(count)}/{toKurdishNum(chap.verses_count)}
                     </span>
