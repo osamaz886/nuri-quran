@@ -77,6 +77,7 @@ const RECORDED_SYLLABLES: Record<string, string> = {
   '\u0628\u064F\u0648': '/buu.mp3', // بُو
   '\u063A\u064F\u0648': '/ghuu.mp3', // غُو
   '\u063A\u064E\u0627': '/ghaa.mp3', // غَا
+  '\u0622': '/aa.mp3', // آ (ئا) — long alif, TTS read it as the letter name
 };
 
 export async function playCleanArabicText(text: string, rate = 0.92): Promise<boolean> {
