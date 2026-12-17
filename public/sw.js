@@ -1,7 +1,7 @@
 // Service worker: caches only the app shell (pages, JS, CSS, fonts, icons).
 // It NEVER touches audio: /api/* and cross-origin requests (everyayah, etc.)
 // and any audio/range request go straight to the network, unchanged.
-const CACHE = 'noori-quran-shell-v2';
+const CACHE = 'noori-quran-shell-v3';
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -24,9 +24,12 @@ self.addEventListener('fetch', (event) => {
   // Leave audio and anything outside our own origin completely alone.
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
-  if (req.headers.has('range')) return;
-  if (req.destination === 'audio' || req.destination === 'video') return;
-  if (/\.(mp3|wav|ogg|m4a|aac)$/i.test(url.pathname)) return;
+  const ownClip = url.pathname.includes('/audio/harakat/');
+  if (!ownClip) {
+    if (req.headers.has('range')) return;
+    if (req.destination === 'audio' || req.destination === 'video') return;
+    if (/\.(mp3|wav|ogg|m4a|aac)$/i.test(url.pathname)) return;
+  }
 
   // Pages: network first, fall back to cache when offline.
   if (req.mode === 'navigate') {

@@ -13,6 +13,7 @@ import {
   buildTtsTextForSyllable,
   getKurdishReadingForHarakah,
   playCleanArabicText,
+  playRecordedHarakah,
   speakHarakahSynth,
 } from '../utils/arabicSynthAudio';
 import {
@@ -207,7 +208,7 @@ export const LettersView: React.FC<LettersViewProps> = ({
       seqAbortRef.current = true;
       setActiveBtn(cardId);
       const text = buildTtsTextForSyllable(rawLetter, mark);
-      const ok = await playCleanArabicText(text, 0.9);
+      const ok = (await playRecordedHarakah(rawLetter, mark, 1)) || (await playCleanArabicText(text, 0.9));
       setActiveBtn((cur) => (cur === cardId ? null : cur));
       if (!ok) onToast(T('بۆ ئەم دەنگە ئینتەرنێت پێویستە', lang));
     },
@@ -308,7 +309,8 @@ export const LettersView: React.FC<LettersViewProps> = ({
     unlockAudio();
     setExmSpeaking(true);
     const q = exmInfo.m ? buildTtsTextForSyllable(exmInfo.L, exmInfo.m) : ARABIC_LETTER_NAMES[li];
-    await playCleanArabicText(q, 0.9);
+    const rec = exmInfo.m ? await playRecordedHarakah(exmInfo.L, exmInfo.m, 1) : false;
+    if (!rec) await playCleanArabicText(q, 0.9);
     setExmSpeaking(false);
   };
 

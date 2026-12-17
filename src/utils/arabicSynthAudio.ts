@@ -1,8 +1,18 @@
-import { LETTER_ARTICULATION } from '../data/quranData';
+import { LETTERS, LETTER_ARTICULATION } from '../data/quranData';
 import type { HarakahKey, ShaddaVowel } from '../types/quran';
-import { getAudioToken, nextAudioToken, playDecodedOrElementUrl } from './audioEngine';
+import { getAudioToken, nextAudioToken, playDecodedOrElementUrl, playHarakahClip } from './audioEngine';
 
 export const ALL_HARAKAT_ORDER: HarakahKey[] = ['a', 'i', 'u', 's', 'x'];
+
+const MARK_TO_KEY: Record<string, 'a' | 'i' | 'u'> = { 'َ': 'a', 'ِ': 'i', 'ُ': 'u' };
+
+export async function playRecordedHarakah(letter: string, mark: string, rate = 1): Promise<boolean> {
+  const key = MARK_TO_KEY[mark];
+  if (!key) return false;
+  const idx = LETTERS.indexOf(letter === 'ا' ? 'أ' : letter);
+  if (idx < 0) return false;
+  return playHarakahClip(idx, key, rate);
+}
 
 export function buildTtsTextForSyllable(letter: string, mark: string): string {
   const isAlif = letter === 'أ' || letter === 'ا';
@@ -66,6 +76,7 @@ const RECORDED_SYLLABLES: Record<string, string> = {
   '\u0628\u064F': '/bu.mp3', // بُ
   '\u0628\u064F\u0648': '/buu.mp3', // بُو
   '\u063A\u064F\u0648': '/ghuu.mp3', // غُو
+  '\u063A\u064E\u0627': '/ghaa.mp3', // غَا
 };
 
 export async function playCleanArabicText(text: string, rate = 0.92): Promise<boolean> {
@@ -99,6 +110,7 @@ export async function speakHarakahSynth(options: {
           : harakah === 's'
             ? 'ْ'
             : `ّ${shaddaVowel}`;
+  if (await playRecordedHarakah(letter, mark, 1)) return true;
   const query = buildTtsTextForSyllable(letter, mark);
   return playCleanArabicText(query, rate);
 }

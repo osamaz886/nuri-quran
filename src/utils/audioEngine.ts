@@ -283,6 +283,16 @@ export async function playDecodedOrElementUrl(
   }
 }
 
+// Recorded human clips (fatha / kasra / damma) for each letter, cut from the teacher's audio.
+// Files live in public/audio/harakat/NN-a|i|u.mp3 where NN = index in LETTERS (hamza has none).
+export async function playHarakahClip(letterIdx: number, key: 'a' | 'i' | 'u', rate = 1): Promise<boolean> {
+  if (letterIdx < 0 || letterIdx > 27) return false;
+  const token = nextAudioToken();
+  const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL || '/';
+  const url = `${base}audio/harakat/${String(letterIdx).padStart(2, '0')}-${key}.mp3`;
+  return playDecodedOrElementUrl(`hk:${letterIdx}${key}`, url, token, rate);
+}
+
 export async function playLetterNameAudio(letterIdx: number, rate = 1): Promise<boolean> {
   const token = nextAudioToken();
   const url = LETTER_NAME_SOUNDS[letterIdx];
