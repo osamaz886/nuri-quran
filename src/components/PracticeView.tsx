@@ -297,7 +297,16 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       const tick = () => {
         if (token !== getAudioToken() || getActiveAudioHandle() !== handle || handle.ended) return;
         const curMs = handle.currentTime * 1000;
-        if (streamRange && curMs > streamRange.e + 400) return;
+        if (streamRange && curMs > streamRange.e + 400) {
+          // Past the expected end of this ayah: keep the loop alive (do NOT stop the
+          // highlight) and park it on the last word until the audio really ends.
+          if (timeline && lastIdx !== timeline.length - 1) {
+            lastIdx = timeline.length - 1;
+            setActiveWordIdx(lastIdx);
+          }
+          rafRef.current = requestAnimationFrame(tick);
+          return;
+        }
 
         if (!timeline && !probingOnsets && Number.isFinite(handle.duration) && handle.duration > 0) {
           if (segs.length > 0) {
