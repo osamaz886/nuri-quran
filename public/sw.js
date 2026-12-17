@@ -1,7 +1,7 @@
 // Service worker: caches only the app shell (pages, JS, CSS, fonts, icons).
 // It NEVER touches audio: /api/* and cross-origin requests (everyayah, etc.)
 // and any audio/range request go straight to the network, unchanged.
-const CACHE = 'noori-quran-shell-v1';
+const CACHE = 'noori-quran-shell-v2';
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
