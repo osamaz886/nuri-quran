@@ -22,16 +22,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
 }) => {
   const [query, setQuery] = useState('');
 
+  // Beginner order: الفاتحة, then the very short surahs (114 → 93), then the rest in normal order
+  const ordered = useMemo(() => {
+    const rank = (id: number) => (id === 1 ? 0 : id >= 93 ? 1 + (114 - id) : 100 + id);
+    return [...chaps].sort((x, y) => rank(x.id) - rank(y.id));
+  }, [chaps]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return chaps;
-    return chaps.filter(
+    if (!q) return ordered;
+    return ordered.filter(
       (c) =>
         String(c.id).includes(q) ||
         c.name_arabic.includes(q) ||
         c.name_simple.toLowerCase().includes(q)
     );
-  }, [chaps, query]);
+  }, [ordered, query]);
 
   return (
     <section>
@@ -71,7 +77,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="ar truncate text-2xl text-[var(--ink)]">{chap.name_arabic}</span>
+                    <span className="ar-name truncate text-2xl text-[var(--ink)]">{chap.name_arabic}</span>
                     <span className="text-xs font-extrabold text-[var(--mut)]">
                       {toKurdishNum(count)}/{toKurdishNum(chap.verses_count)}
                     </span>

@@ -156,7 +156,7 @@ export const ReadView: React.FC<ReadViewProps> = ({
               return (
                 <React.Fragment key={chap.id}>
                   {selected === 'all' && (
-                    <b className="ar mt-4 mb-1 block text-center text-[32px] text-[var(--g1)]">
+                    <b className="ar-name mt-4 mb-1 block text-center text-[32px] text-[var(--g1)]">
                       {chap.name_arabic}
                     </b>
                   )}

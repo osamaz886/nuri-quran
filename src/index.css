@@ -45,6 +45,14 @@ body {
   unicode-bidi: isolate;
 }
 
+/* Plain Arabic text such as surah names: a normal Arabic font (the Quran font breaks joining of plain text) */
+.ar-name {
+  direction: rtl;
+  unicode-bidi: isolate;
+  letter-spacing: 0;
+  font-family: 'Amiri Quran', 'Amiri', 'Noto Naskh Arabic', 'Traditional Arabic', 'Vazirmatn', serif;
+}
+
 .md {
   color: #ea580c;
 }
