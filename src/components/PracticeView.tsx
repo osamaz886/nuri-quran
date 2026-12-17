@@ -90,6 +90,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const [error, setError] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [activeWordIdx, setActiveWordIdx] = useState<number | null>(null);
+  // position used only for auto-scrolling (works for every reciter, even when no mark is shown)
+  const [scrollWordIdx, setScrollWordIdx] = useState<number | null>(null);
   const [repeatMode, setRepeatMode] = useState(0); // 0=1x, 1=2x, 2=3x, 3=continuous
   const [wordByWord, setWordByWord] = useState(false);
   const [speed, setSpeed] = useState<1 | 0.75 | 0.5>(1);
@@ -108,6 +110,14 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   wbwRef.current = wordByWord;
   const reciterRef = useRef(reciter);
   reciterRef.current = reciter;
+
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
+  // handle of the main ayah recitation (not the basmala / single words)
+  const mainHandleRef = useRef<ActiveAudioHandle | null>(null);
+  // where the reciter was when the user tapped a word, so recitation can continue from there
+  const resumeRef = useRef<{ surah: number; ayah: number; reciter: number; ms: number } | null>(null);
+  const playFullAyahRef = useRef<(rec?: number, startAtMs?: number) => Promise<void>>(async () => {});
 
   const autoContinueRef = useRef<{ surah: number; ayah: number; pending: boolean }>({
     surah,
@@ -129,6 +139,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     setError(false);
     setWords([]);
     setActiveWordIdx(null);
+    resumeRef.current = null;
     fetchCachedJson<{ verse?: { words?: QuranWord[] } }>(
       `${QURAN_API}/verses/by_key/${surah}:${ayah}?words=true&word_fields=text_uthmani`
     )
@@ -160,22 +171,37 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     }
   }, [active]);
 
-  // Auto-scroll both Arabic ayah and Kurdish transliteration to follow the highlighted word
+  // Auto-scroll both Arabic ayah and Kurdish transliteration to follow the reciter
+  // (uses the hidden scroll position, so it also works for reciters without a mark)
   useEffect(() => {
-    if (activeWordIdx === null || activeWordIdx < 0) return;
+    const idx = scrollWordIdx !== null ? scrollWordIdx : activeWordIdx;
+    if (idx === null || idx < 0) return;
+    let pageScrolled = false;
     for (const container of [ayahRef.current, trRef.current]) {
       if (!container) continue;
-      const el = container.querySelector<HTMLElement>(`[data-i="${activeWordIdx}"]`);
-      if (el && container.scrollHeight > container.clientHeight + 4) {
+      const el = container.querySelector<HTMLElement>(`[data-i="${idx}"]`);
+      if (!el) continue;
+      if (container.scrollHeight > container.clientHeight + 4) {
         const cr = container.getBoundingClientRect();
         const er = el.getBoundingClientRect();
         container.scrollTo({
           top: container.scrollTop + (er.top - cr.top) - (container.clientHeight - er.height) / 2,
           behavior: 'smooth',
         });
+      } else if (!pageScrolled) {
+        // The text is not scrolling inside its box: scroll the whole page if the word left the screen
+        const r = el.getBoundingClientRect();
+        if (r.top < 190 || r.bottom > window.innerHeight - 130) {
+          pageScrolled = true;
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
       }
     }
-  }, [activeWordIdx]);
+  }, [scrollWordIdx, activeWordIdx]);
+
+  useEffect(() => {
+    if (!playing) setScrollWordIdx(null);
+  }, [playing]);
 
   const kurdishTokens: KurdishToken[][] = useMemo(() => {
     if (!words.length) return [];
@@ -191,6 +217,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const stopPlayback = useCallback(() => {
     cancelAnimationFrame(rafRef.current);
     autoContinueRef.current.pending = false;
+    resumeRef.current = null;
     stopAllAudio();
     setPlaying(false);
     setActiveWordIdx(null);
@@ -225,7 +252,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       token: number,
       wordList: QuranWord[],
       kToks: KurdishToken[][],
-      streamRange?: { s: number; e: number }
+      streamRange?: { s: number; e: number },
+      showMark = true
     ) => {
       cancelAnimationFrame(rafRef.current);
       if (!wordList.length) return;
@@ -292,6 +320,10 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       let timeline: number[] | null = null;
       let probingOnsets = false;
       let lastIdx = -1;
+      const markIdx = (i: number) => {
+        setScrollWordIdx(i);
+        if (showMark) setActiveWordIdx(i);
+      };
       const latencyMs = handle._wa ? 35 : 210;
 
       const tick = () => {
@@ -302,15 +334,26 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           // highlight) and park it on the last word until the audio really ends.
           if (timeline && lastIdx !== timeline.length - 1) {
             lastIdx = timeline.length - 1;
-            setActiveWordIdx(lastIdx);
+            markIdx(lastIdx);
           }
           rafRef.current = requestAnimationFrame(tick);
           return;
         }
 
         if (!timeline && !probingOnsets && Number.isFinite(handle.duration) && handle.duration > 0) {
-          if (segs.length > 0) {
-            timeline = buildFromSegments(handle.duration * 1000);
+          // Only trust the downloaded word timings if they really match this recording
+          // (right number of words, and they end near the end of the audio).
+          const durMs = handle.duration * 1000;
+          let maxEnd = 0;
+          for (const sg of segs) if (sg.e > maxEnd) maxEnd = sg.e;
+          const covered = new Set(segs.map((sg) => sg.i)).size;
+          const segsTrusted =
+            segs.length > 0 &&
+            covered >= wordList.length * 0.8 &&
+            maxEnd <= durMs + 500 &&
+            maxEnd >= durMs * 0.45;
+          if (segsTrusted) {
+            timeline = buildFromSegments(durMs);
           } else if (streamRange) {
             timeline = buildProportional(streamRange.s, streamRange.e);
           } else if (handle.src) {
@@ -333,7 +376,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           while (idx < timeline.length - 1 && tAdj >= timeline[idx + 1]) idx++;
           if (idx !== lastIdx) {
             lastIdx = lastIdx >= 0 && idx > lastIdx + 1 ? lastIdx + 1 : idx;
-            setActiveWordIdx(lastIdx);
+            markIdx(lastIdx);
           }
         }
 
@@ -366,6 +409,18 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       unlockAudio();
       cancelAnimationFrame(rafRef.current);
       autoContinueRef.current.pending = false;
+      // If the reciter was reading the ayah, remember the position so it can carry on from there
+      if (playingRef.current && !wbwRef.current) {
+        const h = getActiveAudioHandle();
+        if (h && h === mainHandleRef.current && !h.ended) {
+          const pos = h.currentTime * 1000;
+          const durMs = Number.isFinite(h.duration) ? h.duration * 1000 : Infinity;
+          resumeRef.current =
+            pos < durMs - 250
+              ? { surah, ayah, reciter: reciterRef.current, ms: Math.max(0, pos - 300) }
+              : null;
+        }
+      }
       const tok = nextAudioToken();
       const loops = repeatRef.current === 1 ? 2 : repeatRef.current === 2 ? 3 : 1;
       setPlaying(false);
@@ -400,29 +455,37 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       if (tok !== getAudioToken()) return;
       setActiveWordIdx(null);
       setStatusMsg('');
+      // Continue the recitation from where the reciter was (not from the beginning)
+      const resume = resumeRef.current;
+      resumeRef.current = null;
+      if (resume && resume.surah === surah && resume.ayah === ayah) {
+        await playFullAyahRef.current(resume.reciter, resume.ms);
+      }
     },
     [ayah, lang, surah, words]
   );
 
   const playFullAyah = useCallback(
-    async (overrideReciter?: number) => {
+    async (overrideReciter?: number, startAtMs?: number) => {
       unlockAudio();
       cancelAnimationFrame(rafRef.current);
       autoContinueRef.current.pending = false;
+      resumeRef.current = null;
+      const resuming = startAtMs !== undefined;
       const rec = overrideReciter ?? reciterRef.current;
       const tok = nextAudioToken();
       setPlaying(true);
       setStatusMsg(`🔊 ${T('گوێ بگرە…', lang)}`);
       const loops = repeatRef.current === 1 ? 2 : repeatRef.current === 2 ? 3 : 1;
 
-      if (showBasmalaHeader) {
+      if (showBasmalaHeader && !resuming) {
         await playBasmalaIfNeeded(rec, tok, speedRef.current);
         if (tok !== getAudioToken()) return;
         await new Promise((r) => setTimeout(r, 350));
         if (tok !== getAudioToken()) return;
       }
 
-      if (wbwRef.current && words.length > 0) {
+      if (wbwRef.current && words.length > 0 && !resuming) {
         for (let r = 0; r < loops; r++) {
           for (let i = 0; i < words.length; i++) {
             if (tok !== getAudioToken()) return;
@@ -467,15 +530,27 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
         const timing = await fetchAyahAudioTiming(rec, surah, ayah);
         for (let r = 0; r < loops; r++) {
           if (tok !== getAudioToken()) return;
-          setActiveWordIdx(rec === 12 ? 0 : null);
+          const resumeHere = resuming && r === 0;
+          if (!resumeHere) {
+            setActiveWordIdx(rec === 12 ? 0 : null);
+            setScrollWordIdx(0);
+          }
           const streamRange =
             timing.stream && timing.s !== undefined && timing.e !== undefined
               ? { s: timing.s, e: timing.e }
               : undefined;
-          const ok = await playAyahAudio(timing, tok, speedRef.current, (handle, segs) => {
-            // Word-by-word follow highlight only for Husary (Muallim / slow teaching).
-            if (rec === 12) startWordTracker(handle, segs, tok, words, kurdishTokens, streamRange);
-          });
+          const startAt = resumeHere ? Math.max(startAtMs!, timing.s ?? 0) : undefined;
+          const ok = await playAyahAudio(
+            timing,
+            tok,
+            speedRef.current,
+            (handle, segs) => {
+              mainHandleRef.current = handle;
+              // Mark shown only for Husary (Muallim); every reciter still auto-scrolls.
+              startWordTracker(handle, segs, tok, words, kurdishTokens, streamRange, rec === 12);
+            },
+            startAt
+          );
           cancelAnimationFrame(rafRef.current);
           if (!ok || tok !== getAudioToken()) {
             setPlaying(false);
@@ -524,6 +599,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       words,
     ]
   );
+
+  playFullAyahRef.current = playFullAyah;
 
   // Trigger continuous playback only once the next ayah's words have finished loading
   useEffect(() => {

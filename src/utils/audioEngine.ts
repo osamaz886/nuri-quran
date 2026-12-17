@@ -408,9 +408,146 @@ function findQuietPoint(env: { fr: Float32Array; dur: number }, minMs: number, m
   return best * 10 + 5;
 }
 
+/**
+ * Pure helper: given a 10ms-frame energy envelope of ONE ayah recording and the
+ * expected relative length (weight) of each word, find the start time (ms) of
+ * every word by looking at where the reciter actually pauses / dips in volume.
+ * It picks the sequence of dips whose spacing best matches the expected word
+ * lengths (dynamic programming), so errors do not pile up over long ayahs.
+ */
+export function computeWordOnsets(env: { fr: Float32Array; dur: number }, weights: number[]): number[] | null {
+  const fr = env.fr;
+  const n = fr.length;
+  const words = weights.length;
+  if (!words || n < 10) return null;
+  let peak = 0;
+  for (let i = 0; i < n; i++) if (fr[i] > peak) peak = fr[i];
+  if (!(peak > 0)) return null;
+
+  // smooth (5 frames = 50ms)
+  const sm = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let sum = 0;
+    let c = 0;
+    for (let k = -2; k <= 2; k++) {
+      const j = i + k;
+      if (j >= 0 && j < n) {
+        sum += fr[j];
+        c++;
+      }
+    }
+    sm[i] = sum / c;
+  }
+
+  const thresh = peak * 0.07;
+  let sIdx = 0;
+  while (sIdx < n && sm[sIdx] < thresh) sIdx++;
+  let eIdx = n - 1;
+  while (eIdx > sIdx && sm[eIdx] < thresh) eIdx--;
+  const startMs = sIdx * 10;
+  const endMs = (eIdx + 1) * 10;
+  const span = Math.max(300, endMs - startMs);
+  if (words === 1) return [startMs];
+
+  const totalW = weights.reduce((a, b) => a + b, 0) || 1;
+  const unit = span / totalW;
+
+  // ---- candidate boundaries = local volume minima (dips) ----
+  type Cand = { pos: number; bonus: number };
+  const cands: Cand[] = [];
+  const minGap = 7; // 70ms between candidates
+  for (let i = sIdx + 3; i < eIdx - 3; i++) {
+    if (!(sm[i] <= sm[i - 1] && sm[i] < sm[i + 1])) continue;
+    // local maximum around (±250ms) to measure how deep the dip is
+    let localMax = 0;
+    for (let k = Math.max(0, i - 25); k <= Math.min(n - 1, i + 25); k++) if (sm[k] > localMax) localMax = sm[k];
+    if (!(localMax > 0)) continue;
+    const depth = 1 - sm[i] / localMax; // 0..1
+    if (depth < 0.12) continue;
+    // length of the quiet run around the dip
+    const quiet = Math.max(thresh, sm[i] * 1.6 + 1e-9);
+    let l = i;
+    let r = i;
+    while (l > 0 && sm[l - 1] <= quiet) l--;
+    while (r < n - 1 && sm[r + 1] <= quiet) r++;
+    const quietMs = (r - l + 1) * 10;
+    const bonus = 0.7 * depth + 0.7 * Math.min(1, quietMs / 160);
+    const pos = ((l + r) / 2) * 10 + 5;
+    const last = cands[cands.length - 1];
+    if (last && (pos - last.pos) / 10 < minGap) {
+      if (bonus > last.bonus) cands[cands.length - 1] = { pos, bonus };
+      continue;
+    }
+    cands.push({ pos, bonus });
+  }
+  if (cands.length < words - 1) return null;
+
+  const K = cands.length;
+  const intervalCost = (len: number, w: number) => {
+    const exp = Math.max(1, w * unit);
+    const err = Math.abs(len - exp) / Math.max(exp, 160);
+    return Math.min(err, 2);
+  };
+
+  // dp[i][j]: best cost with boundary i (1..words-1) placed at candidate j
+  const INF = 1e18;
+  const dp: Float64Array[] = [];
+  const from: Int32Array[] = [];
+  for (let i = 0; i < words; i++) {
+    dp.push(new Float64Array(K).fill(INF));
+    from.push(new Int32Array(K).fill(-1));
+  }
+  for (let j = 0; j < K; j++) {
+    const len = cands[j].pos - startMs;
+    if (len < 70) continue;
+    dp[1][j] = intervalCost(len, weights[0]) - cands[j].bonus;
+  }
+  for (let i = 2; i < words; i++) {
+    const maxLen = Math.max(1, weights[i - 1] * unit) * 3.5 + 800;
+    for (let j = 0; j < K; j++) {
+      for (let k = j - 1; k >= 0; k--) {
+        const len = cands[j].pos - cands[k].pos;
+        if (len > maxLen) break;
+        if (len < 70 || dp[i - 1][k] >= INF) continue;
+        const c = dp[i - 1][k] + intervalCost(len, weights[i - 1]) - cands[j].bonus;
+        if (c < dp[i][j]) {
+          dp[i][j] = c;
+          from[i][j] = k;
+        }
+      }
+    }
+  }
+  let best = -1;
+  let bestC = INF;
+  for (let j = 0; j < K; j++) {
+    if (dp[words - 1][j] >= INF) continue;
+    const len = endMs - cands[j].pos;
+    if (len < 70) continue;
+    const c = dp[words - 1][j] + intervalCost(len, weights[words - 1]);
+    if (c < bestC) {
+      bestC = c;
+      best = j;
+    }
+  }
+  if (best < 0) return null;
+  const starts: number[] = new Array(words).fill(0);
+  starts[0] = startMs;
+  let j = best;
+  for (let i = words - 1; i >= 1; i--) {
+    starts[i] = cands[j].pos;
+    j = from[i][j];
+    if (i > 1 && j < 0) return null;
+  }
+  return starts;
+}
+
 export async function detectWordOnsets(url: string, weights: number[]): Promise<number[] | null> {
   const env = await getEnergyEnvelope(url);
   if (!env || !weights.length) return null;
+  const smart = computeWordOnsets(env, weights);
+  if (smart) return smart;
+
+  // Fallback: proportional split snapped to the quietest nearby point
   const fr = env.fr;
   const n = fr.length;
   let peak = 0;
@@ -456,7 +593,8 @@ export async function playAyahAudio(
   timing: AudioTiming,
   token: number,
   rate: number,
-  onStart?: (handle: ActiveAudioHandle, segs: SegItem[]) => void
+  onStart?: (handle: ActiveAudioHandle, segs: SegItem[]) => void,
+  startAtMs?: number
 ): Promise<boolean> {
   const segs = parseSegments(timing.seg || []);
 
@@ -465,7 +603,7 @@ export async function playAyahAudio(
     try {
       const buf = await decodeUrlBuffer(`url:${timing.url}`, timing.url);
       if (token !== playToken) return false;
-      return await playDecodedSegment(buf, 0, undefined, rate, timing.url, (handle) => {
+      return await playDecodedSegment(buf, startAtMs ?? 0, undefined, rate, timing.url, (handle) => {
         onStart?.(handle, segs);
       });
     } catch {
@@ -519,7 +657,10 @@ export async function playAyahAudio(
 
       const startPlayback = () => {
         if (token !== playToken) return done(false);
-        if (timing.stream && timing.s !== undefined) {
+        if (startAtMs !== undefined) {
+          // Resume from an exact position (absolute time inside the audio file)
+          el.currentTime = Math.max(0, startAtMs / 1000);
+        } else if (timing.stream && timing.s !== undefined) {
           el.currentTime = Math.max(0, timing.s / 1000);
         }
         activeHandle = handle;

@@ -1,6 +1,28 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import type { Lang, SurahChapter } from '../types/quran';
 import { T } from '../utils/i18n';
+
+// Chrome on Android fires this once; keep it so the install button works whenever the menu opens
+interface InstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+let deferredInstallPrompt: InstallPromptEvent | null = null;
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e as InstallPromptEvent;
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+  });
+}
+
+const isIOS = typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent);
+const isStandalone =
+  typeof window !== 'undefined' &&
+  (window.matchMedia?.('(display-mode: standalone)').matches ||
+    (navigator as unknown as { standalone?: boolean }).standalone === true);
 
 interface SettingsMenuDrawerProps {
   open: boolean;
@@ -17,6 +39,34 @@ export const SettingsMenuDrawer: React.FC<SettingsMenuDrawerProps> = ({
   lang,
   onChangeLang,
 }) => {
+  const [canInstall, setCanInstall] = useState(Boolean(deferredInstallPrompt));
+
+  useEffect(() => {
+    if (!open) return;
+    setCanInstall(Boolean(deferredInstallPrompt));
+    const onPrompt = () => setCanInstall(true);
+    const onInstalled = () => setCanInstall(false);
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onPrompt);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, [open]);
+
+  const installNow = async () => {
+    const ev = deferredInstallPrompt;
+    if (!ev) return;
+    try {
+      await ev.prompt();
+      await ev.userChoice;
+    } catch {
+      // ignore
+    }
+    deferredInstallPrompt = null;
+    setCanInstall(false);
+  };
+
   if (!open) return null;
 
   return (
@@ -67,6 +117,61 @@ export const SettingsMenuDrawer: React.FC<SettingsMenuDrawerProps> = ({
             بادینی
           </button>
         </div>
+
+        {/* Install on home screen */}
+        {!isStandalone && (
+          <>
+            <div className="mt-3 mb-2 flex items-center gap-2 font-extrabold text-[#1e40af]">
+              <span>📲</span>
+              <span>{T('دامەزراندن لەسەر شاشەی مۆبایل', lang)}</span>
+            </div>
+
+            {canInstall && (
+              <button
+                type="button"
+                onClick={installNow}
+                className="mb-2 min-h-[48px] w-full cursor-pointer rounded-2xl border-0 bg-[var(--em)] p-3 text-sm font-extrabold text-white"
+              >
+                {T('دامەزراندنی ئەپەکە', lang)}
+              </button>
+            )}
+
+            <details
+              open={!isIOS}
+              className="mb-2 rounded-2xl border border-slate-200 bg-white p-3 text-sm font-bold leading-[1.9] text-[var(--ink)]"
+            >
+              <summary className="cursor-pointer font-extrabold">🤖 {T('ئەندرۆید (Chrome)', lang)}</summary>
+              <ol className="mt-2 mr-5 list-decimal p-0">
+                <li>{T('ئەم لینکە لە Chrome بکەرەوە.', lang)}</li>
+                <li>{T('دوگمەی ⋮ (سێ نوقتە، لای سەرەوە) دابگرە.', lang)}</li>
+                <li>
+                  {T('هەڵبژێرە', lang)}: <b>Install app</b> {T('یان', lang)} <b>Add to Home screen</b>
+                </li>
+                <li>
+                  <b>Install</b> {T('یان', lang)} <b>Add</b> {T('دابگرە.', lang)}
+                </li>
+                <li>{T('ئایکۆنی ئەپەکە دەکەوێتە سەر شاشەی مۆبایلەکەت.', lang)}</li>
+              </ol>
+            </details>
+
+            <details
+              open={isIOS}
+              className="mb-3 rounded-2xl border border-slate-200 bg-white p-3 text-sm font-bold leading-[1.9] text-[var(--ink)]"
+            >
+              <summary className="cursor-pointer font-extrabold">🍎 {T('ئایفۆن (Safari)', lang)}</summary>
+              <ol className="mt-2 mr-5 list-decimal p-0">
+                <li>{T('ئەم لینکە لە Safari بکەرەوە.', lang)}</li>
+                <li>{T('دوگمەی Share (چوارگۆشەی تیرەکەی) دابگرە.', lang)}</li>
+                <li>
+                  <b>Add to Home Screen</b> {T('هەڵبژێرە.', lang)}
+                </li>
+                <li>
+                  <b>Add</b> {T('دابگرە.', lang)}
+                </li>
+              </ol>
+            </details>
+          </>
+        )}
 
         {/* Contact & Review */}
         <div className="mt-3 mb-2 flex items-center gap-2 font-extrabold text-[#1e40af]">
