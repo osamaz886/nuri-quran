@@ -12,6 +12,28 @@ interface ReadViewProps {
   restoreScrollPos?: { s: number; a: number } | null;
 }
 
+const POS_KEY = 'nq_read_pos';
+interface SavedPos {
+  sel: string;
+  s: number;
+  a: number;
+}
+function readSavedPos(): SavedPos | null {
+  try {
+    const raw = sessionStorage.getItem(POS_KEY);
+    return raw ? (JSON.parse(raw) as SavedPos) : null;
+  } catch {
+    return null;
+  }
+}
+function writeSavedPos(p: SavedPos): void {
+  try {
+    sessionStorage.setItem(POS_KEY, JSON.stringify(p));
+  } catch {
+    // ignore
+  }
+}
+
 interface VerseItem {
   verse_key: string;
   text_uthmani: string;
@@ -24,7 +46,14 @@ export const ReadView: React.FC<ReadViewProps> = ({
   onJumpToPractice,
   restoreScrollPos,
 }) => {
-  const [selected, setSelected] = useState<string>('0');
+  const [selected, setSelected] = useState<string>(() => readSavedPos()?.sel ?? '0');
+  const [lastTapped, setLastTapped] = useState<{ s: number; a: number } | null>(() => {
+    const p = readSavedPos();
+    return p ? { s: p.s, a: p.a } : null;
+  });
+  // which selection is already loaded, so coming back from practice does not reload (and lose the place)
+  const loadedFor = useRef<string | null>(null);
+  const pendingRestore = useRef(true);
   const [blocks, setBlocks] = useState<{ chap: SurahChapter; verses: VerseItem[] }[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
@@ -32,6 +61,7 @@ export const ReadView: React.FC<ReadViewProps> = ({
 
   useEffect(() => {
     if (!active || !chaps.length) return;
+    if (loadedFor.current === selected) return;
     let cancelled = false;
     setLoading(true);
     setError(false);
@@ -47,6 +77,7 @@ export const ReadView: React.FC<ReadViewProps> = ({
     )
       .then((res) => {
         if (!cancelled) {
+          loadedFor.current = selected;
           setBlocks(res);
           setLoading(false);
         }
@@ -64,19 +95,36 @@ export const ReadView: React.FC<ReadViewProps> = ({
   }, [active, chaps, selected]);
 
   useEffect(() => {
-    if (restoreScrollPos && !loading && containerRef.current) {
-      const el = containerRef.current.querySelector(
-        `[data-s="${restoreScrollPos.s}"][data-a="${restoreScrollPos.a}"]`
-      );
-      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }, [restoreScrollPos, loading]);
+    if (!active) pendingRestore.current = true;
+  }, [active]);
+
+  // Coming back from practice: show the same surah and jump to the verse that was tapped (instantly)
+  useEffect(() => {
+    if (!active || loading || !blocks.length || !pendingRestore.current) return;
+    const saved = readSavedPos();
+    const target = saved && saved.sel === selected ? { s: saved.s, a: saved.a } : restoreScrollPos;
+    pendingRestore.current = false;
+    if (!target) return;
+    setTimeout(() => {
+      const el = containerRef.current?.querySelector(`[data-s="${target.s}"][data-a="${target.a}"]`);
+      el?.scrollIntoView({ behavior: 'auto', block: 'center' });
+    }, 60);
+  }, [active, loading, blocks, selected, restoreScrollPos]);
 
   return (
     <section>
       <select
         value={selected}
-        onChange={(e) => setSelected(e.target.value)}
+        onChange={(e) => {
+          setSelected(e.target.value);
+          setLastTapped(null);
+          pendingRestore.current = false;
+          try {
+            sessionStorage.removeItem(POS_KEY);
+          } catch {
+            // ignore
+          }
+        }}
         aria-label={T('سورەتە کورتەکان', lang)}
         className="mb-3 min-h-[46px] w-full rounded-full border-0 bg-white px-4 py-2.5 text-sm font-bold text-[#0f2a5c] shadow-sm outline-none"
       >
@@ -130,8 +178,14 @@ export const ReadView: React.FC<ReadViewProps> = ({
                       key={v.verse_key}
                       data-s={chap.id}
                       data-a={idx + 1}
-                      onClick={() => onJumpToPractice(chap.id, idx + 1, window.scrollY)}
-                      className="cursor-pointer rounded-lg transition hover:bg-[#cffafe]"
+                      onClick={() => {
+                        writeSavedPos({ sel: selected, s: chap.id, a: idx + 1 });
+                        setLastTapped({ s: chap.id, a: idx + 1 });
+                        onJumpToPractice(chap.id, idx + 1, window.scrollY);
+                      }}
+                      className={`cursor-pointer rounded-lg transition hover:bg-[#cffafe] ${
+                        lastTapped && lastTapped.s === chap.id && lastTapped.a === idx + 1 ? 'bg-[#e0f2fe]' : ''
+                      }`}
                     >
                       {v.text_uthmani}{' '}
                       <b className="mk">
