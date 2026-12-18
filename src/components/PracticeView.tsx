@@ -5,6 +5,7 @@ import {
   type ActiveAudioHandle,
   type SegItem,
   detectWordOnsetsSafe,
+  parseSegmentsRaw,
   estimateWordWeights,
   fetchAyahAudioTiming,
   getActiveAudioHandle,
@@ -253,7 +254,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       wordList: QuranWord[],
       kToks: KurdishToken[][],
       streamRange?: { s: number; e: number },
-      showMark = true
+      showMark = true,
+      rawSegs: SegItem[] = []
     ) => {
       cancelAnimationFrame(rafRef.current);
       if (!wordList.length) return;
@@ -318,6 +320,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       };
 
       let timeline: number[] | null = null;
+      let events: SegItem[] | null = null;
       let probingOnsets = false;
       let lastIdx = -1;
       const markIdx = (i: number) => {
@@ -340,7 +343,33 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           return;
         }
 
-        if (!timeline && !probingOnsets && Number.isFinite(handle.duration) && handle.duration > 0) {
+        if (!events && !timeline && !probingOnsets && Number.isFinite(handle.duration) && handle.duration > 0) {
+          if (reciterRef.current === 12 && !streamRange && rawSegs.length > 0) {
+            const dMs = handle.duration * 1000;
+            let mx = 0;
+            for (const sg of rawSegs) if (sg.e > mx) mx = sg.e;
+            const cov = new Set(rawSegs.map((sg) => sg.i)).size;
+            if (cov >= wordList.length * 0.8 && mx <= dMs + 500 && mx >= dMs * 0.45) events = rawSegs;
+          }
+        }
+
+        if (events && curMs > 0) {
+          const tAdj = curMs - latencyMs;
+          let idx = events[0].i;
+          for (let k = 0; k < events.length; k++) {
+            if (events[k].s <= tAdj) idx = events[k].i;
+            else break;
+          }
+          idx = Math.min(idx, wordList.length - 1);
+          if (idx !== lastIdx) {
+            lastIdx = idx;
+            markIdx(idx);
+          }
+          rafRef.current = requestAnimationFrame(tick);
+          return;
+        }
+
+        if (!events && !timeline && !probingOnsets && Number.isFinite(handle.duration) && handle.duration > 0) {
           // Only trust the downloaded word timings if they really match this recording
           // (right number of words, and they end near the end of the audio).
           const durMs = handle.duration * 1000;
@@ -552,7 +581,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             (handle, segs) => {
               mainHandleRef.current = handle;
               // Mark shown only for Husary (Muallim); every reciter still auto-scrolls.
-              startWordTracker(handle, segs, tok, words, kurdishTokens, streamRange, rec === 12);
+              startWordTracker(handle, segs, tok, words, kurdishTokens, streamRange, rec === 12, parseSegmentsRaw(timing.seg || []));
             },
             startAt
           );

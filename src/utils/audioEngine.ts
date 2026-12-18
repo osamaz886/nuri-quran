@@ -374,6 +374,18 @@ export function parseSegments(raw: (number | string)[][]): SegItem[] {
   return [...byIdx.values()].sort((a, b) => a.i - b.i || a.s - b.s);
 }
 
+/** Raw segments in time order, repeats kept (the reciter may repeat a word; the mark must repeat too). */
+export function parseSegmentsRaw(raw: (number | string)[][]): SegItem[] {
+  return raw
+    .map((x) => ({
+      i: (x.length > 3 ? Number(x[1]) : Number(x[0])) - 1,
+      s: Number(x[x.length - 2]),
+      e: Number(x[x.length - 1]),
+    }))
+    .filter((x) => x.i >= 0 && Number.isFinite(x.s) && x.e > x.s)
+    .sort((a, b) => a.s - b.s);
+}
+
 const energyCache: Record<string, { fr: Float32Array; dur: number } | null> = {};
 
 async function getEnergyEnvelope(url: string) {
