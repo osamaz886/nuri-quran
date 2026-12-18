@@ -6,6 +6,7 @@ import {
   type SegItem,
   detectWordOnsetsSafe,
   parseSegmentsRaw,
+  buildRepeatEvents,
   estimateWordWeights,
   fetchAyahAudioTiming,
   getActiveAudioHandle,
@@ -349,7 +350,18 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             let mx = 0;
             for (const sg of rawSegs) if (sg.e > mx) mx = sg.e;
             const cov = new Set(rawSegs.map((sg) => sg.i)).size;
-            if (cov >= wordList.length * 0.8 && mx <= dMs + 500 && mx >= dMs * 0.45) events = rawSegs;
+            if (cov >= wordList.length * 0.8 && mx <= dMs + 500) {
+              events = rawSegs;
+              if (handle.src) {
+                buildRepeatEvents(handle.src, rawSegs, weights)
+                  .then((extra) => {
+                    if (extra.length && token === getAudioToken() && getActiveAudioHandle() === handle) {
+                      events = [...rawSegs, ...extra].sort((x, y) => x.s - y.s);
+                    }
+                  })
+                  .catch(() => {});
+              }
+            }
           }
         }
 

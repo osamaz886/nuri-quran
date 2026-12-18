@@ -643,6 +643,80 @@ export async function detectWordOnsetsSafe(url: string, weights: number[]): Prom
   return out;
 }
 
+/**
+ * Husary (Muallim): the downloaded word times only cover the FIRST reading. In the long silences
+ * between them (and after the last word) the recording often contains the reciter repeating the
+ * phrase. Find those spoken bursts in the audio and return extra events that sweep the previous
+ * phrase's words across each burst, so the mark repeats together with the reciter.
+ */
+export async function buildRepeatEvents(url: string, segs: SegItem[], weights: number[]): Promise<SegItem[]> {
+  const env = await getEnergyEnvelope(url);
+  if (!env || !segs.length) return [];
+  const fr = env.fr;
+  const n = fr.length;
+  let peak = 0;
+  for (let i = 0; i < n; i++) if (fr[i] > peak) peak = fr[i];
+  if (!(peak > 0)) return [];
+  const sm = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let sum = 0;
+    let c = 0;
+    for (let k = -2; k <= 2; k++) {
+      const j = i + k;
+      if (j >= 0 && j < n) {
+        sum += fr[j];
+        c++;
+      }
+    }
+    sm[i] = sum / c;
+  }
+  const thr = peak * 0.08;
+  const GAP_MIN = 1500;
+  const MERGE = 500;
+  const MIN_RUN = 500;
+  const out: SegItem[] = [];
+  let groupStart = 0;
+  for (let k = 0; k < segs.length; k++) {
+    const gapS = segs[k].e;
+    const gapE = k + 1 < segs.length ? segs[k + 1].s : env.dur;
+    if (gapE - gapS < GAP_MIN) continue;
+    // speech runs inside the gap
+    const a = Math.floor((gapS + 150) / 10);
+    const b = Math.min(n - 1, Math.floor((gapE - 100) / 10));
+    const runs: [number, number][] = [];
+    let rs = -1;
+    let lastActive = -1;
+    for (let f = a; f <= b; f++) {
+      if (sm[f] >= thr) {
+        if (rs < 0) rs = f;
+        else if ((f - lastActive) * 10 > MERGE) {
+          runs.push([rs, lastActive]);
+          rs = f;
+        }
+        lastActive = f;
+      }
+    }
+    if (rs >= 0) runs.push([rs, lastActive]);
+    const group = segs.slice(groupStart, k + 1);
+    const gw = group.map((sg) => weights[sg.i] || 1);
+    const tw = gw.reduce((x, y) => x + y, 0) || 1;
+    for (const [r0, r1] of runs) {
+      const t0 = r0 * 10;
+      const t1 = (r1 + 1) * 10;
+      if (t1 - t0 < MIN_RUN) continue;
+      let acc = 0;
+      for (let g = 0; g < group.length; g++) {
+        const st = t0 + (acc / tw) * (t1 - t0);
+        acc += gw[g];
+        const en = t0 + (acc / tw) * (t1 - t0);
+        out.push({ i: group[g].i, s: st, e: en });
+      }
+    }
+    groupStart = k + 1;
+  }
+  return out;
+}
+
 export function estimateWordWeights(words: string[]): number[] {
   if (!words.length) return [1];
   try {
