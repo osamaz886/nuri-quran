@@ -292,7 +292,7 @@ export const LettersView: React.FC<LettersViewProps> = ({
         wbwUrl: hit.u,
         reciterId: reciter,
         token: tok,
-        rate: 0.9,
+        rate: 1,
       });
       if (tok !== getAudioToken()) return;
       setExmStatus(ok ? '' : T('بۆ ئەم دەنگە ئینتەرنێت پێویستە', lang));
@@ -738,7 +738,7 @@ export const LettersView: React.FC<LettersViewProps> = ({
                     wbwUrl: exmMatch.u,
                     reciterId: reciter,
                     token: tok,
-                    rate: 0.65,
+                    rate: 0.75,
                   });
                   if (tok === getAudioToken()) {
                     setExmStatus(ok ? '' : T('دەنگی قاری بۆ ئەم وشەیە بارنەبوو - جارێکی تر هەوڵ بدەرەوە', lang));

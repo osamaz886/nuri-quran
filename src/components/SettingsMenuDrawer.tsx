@@ -40,6 +40,7 @@ export const SettingsMenuDrawer: React.FC<SettingsMenuDrawerProps> = ({
   onChangeLang,
 }) => {
   const [canInstall, setCanInstall] = useState(Boolean(deferredInstallPrompt));
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -65,6 +66,28 @@ export const SettingsMenuDrawer: React.FC<SettingsMenuDrawerProps> = ({
     }
     deferredInstallPrompt = null;
     setCanInstall(false);
+  };
+
+  const shareApp = async () => {
+    const url = window.location.origin;
+    const title = 'نووری قورئان';
+    const text = T('ئەپی نووری قورئان - فێربوونی قورئان بە ئاسانی', lang);
+    try {
+      if (navigator.share) {
+        await navigator.share({ title, text, url });
+        return;
+      }
+    } catch {
+      // user closed the share sheet: nothing to do
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      window.prompt(title, url);
+    }
   };
 
   if (!open) return null;
@@ -172,6 +195,21 @@ export const SettingsMenuDrawer: React.FC<SettingsMenuDrawerProps> = ({
             </details>
           </>
         )}
+
+        {/* Share the app */}
+        <button
+          type="button"
+          onClick={shareApp}
+          className="mb-3 flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2.5 rounded-2xl border-0 bg-[var(--em)] p-3 text-sm font-extrabold text-white"
+        >
+          <svg viewBox="0 0 24 24" className="h-6 w-6 flex-none fill-none stroke-white stroke-2" aria-hidden="true">
+            <circle cx="18" cy="5" r="3" />
+            <circle cx="6" cy="12" r="3" />
+            <circle cx="18" cy="19" r="3" />
+            <path d="M8.6 10.5l6.8-4M8.6 13.5l6.8 4" strokeLinecap="round" />
+          </svg>
+          <span>{copied ? T('لینکەکە کۆپی کرا', lang) : T('ئەپەکە شێر بکە', lang)}</span>
+        </button>
 
         {/* Contact & Review */}
         <div className="mt-3 mb-2 flex items-center gap-2 font-extrabold text-[#1e40af]">

@@ -82,7 +82,7 @@ export const SilentLettersView: React.FC<SilentLettersViewProps> = ({
     unlockAudio();
     const tok = nextAudioToken();
     const rule = SILENT_RULES[idx];
-    const rate = slow ? 0.7 : 1;
+    const rate = slow ? 0.75 : 1;
     try {
       const ctx = await loadSilentContext(idx);
       if (!ctx || tok !== getAudioToken()) throw new Error('noctx');

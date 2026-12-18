@@ -94,7 +94,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const [scrollWordIdx, setScrollWordIdx] = useState<number | null>(null);
   const [repeatMode, setRepeatMode] = useState(0); // 0=1x, 1=2x, 2=3x, 3=continuous
   const [wordByWord, setWordByWord] = useState(false);
-  const [speed, setSpeed] = useState<1 | 0.75 | 0.5>(1);
+  const [speed, setSpeed] = useState<1 | 0.75>(1);
   const [statusMsg, setStatusMsg] = useState('');
   const [isDoneBanner, setIsDoneBanner] = useState(false);
 
@@ -857,7 +857,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
         <button
           type="button"
-          onClick={() => setSpeed((s) => (s === 1 ? 0.75 : s === 0.75 ? 0.5 : 1))}
+          onClick={() => setSpeed((s) => (s === 1 ? 0.75 : 1))}
           className="min-h-[44px] cursor-pointer rounded-full border-0 bg-[#fed7aa] px-4 text-sm font-extrabold text-[var(--ink)]"
         >
           {T('خێرایی ', lang)}
