@@ -24,6 +24,7 @@ self.addEventListener('fetch', (event) => {
   // Leave audio and anything outside our own origin completely alone.
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
+  if (url.searchParams.has('_v')) return; // update checks always go to the network
   const ownClip = (url.pathname.includes('/audio/harakat/') || url.pathname.includes('/audio/madd/'));
   if (!ownClip) {
     if (req.headers.has('range')) return;
