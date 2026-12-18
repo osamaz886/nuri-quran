@@ -121,6 +121,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   // where the reciter was when the user tapped a word, so recitation can continue from there
   const resumeRef = useRef<{ surah: number; ayah: number; reciter: number; ms: number } | null>(null);
   const userScrollUntil = useRef(0);
+  const lastScrollIdx = useRef(-1);
   const pausedRef = useRef<{ surah: number; ayah: number; reciter: number; ms: number } | null>(null);
   const playFullAyahRef = useRef<(rec?: number, startAtMs?: number) => Promise<void>>(async () => {});
 
@@ -212,6 +213,9 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   useEffect(() => {
     const cur = scrollWordIdx !== null ? scrollWordIdx : activeWordIdx;
     if (cur === null || cur < 0) return;
+    // The reciter started again from the beginning (repeat / new loop): only then may the text go back up
+    const restart = cur < lastScrollIdx.current - 1;
+    lastScrollIdx.current = cur;
     if (Date.now() < userScrollUntil.current) return;
     // Look one word ahead so the text is already in view when the reciter reaches it
     const idx = Math.min(cur + 1, Math.max(0, words.length - 1));
@@ -223,14 +227,15 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       if (container.scrollHeight > container.clientHeight + 4) {
         const cr = container.getBoundingClientRect();
         const er = el.getBoundingClientRect();
-        container.scrollTo({
-          top: container.scrollTop + (er.top - cr.top) - container.clientHeight * 0.35,
-          behavior: 'smooth',
-        });
+        const target = container.scrollTop + (er.top - cr.top) - container.clientHeight * 0.35;
+        // Only ever move DOWN with the reciter; never pull the student back up after they scrolled ahead
+        if (target > container.scrollTop + 2 || restart) {
+          container.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
+        }
       } else if (!pageScrolled) {
         // The text is not scrolling inside its box: scroll the whole page if the word left the screen
         const r = el.getBoundingClientRect();
-        if (r.top < 190 || r.bottom > window.innerHeight - 130) {
+        if (r.bottom > window.innerHeight - 130 || (restart && r.top < 190)) {
           pageScrolled = true;
           el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
@@ -239,7 +244,10 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   }, [scrollWordIdx, activeWordIdx, words.length]);
 
   useEffect(() => {
-    if (!playing) setScrollWordIdx(null);
+    if (!playing) {
+      setScrollWordIdx(null);
+      lastScrollIdx.current = -1;
+    }
   }, [playing]);
 
   const kurdishTokens: KurdishToken[][] = useMemo(() => {
