@@ -72,18 +72,11 @@ export function speakArabicNativeIfAvailable(text: string, rate = 0.8): Promise<
 
 // Recorded human voice for syllables that the TTS engine mispronounces (files in public/)
 const RECORDED_SYLLABLES: Record<string, string> = {
-  '\u062C\u064E': '/ja.mp3', // جَ
-  '\u0628\u064F\u0648': '/buu.mp3', // بُو
-  '\u063A\u064F\u0648': '/ghuu.mp3', // غُو
-  '\u063A\u064E\u0627': '/ghaa.mp3', // غَا
-  '\u062C\u064E\u0627': '/jaa.mp3', // جَا
-  '\u062C\u0650\u064A': '/jii.mp3', // جِي
-  '\u062C\u064F\u0648': '/juu.mp3', // جُو
   '\u062C\u064B\u0627': '/jan.mp3', // جًا
   '\u062C\u064D': '/jin.mp3', // جٍ
   '\u062C\u064C': '/jun.mp3', // جٌ
   '\u0623\u064E\u062C\u0651\u064E': '/jjsh.mp3', // أَجَّ
-  '\u0622': '/aa.mp3', // آ (ئا) — long alif, TTS read it as the letter name
+  '\u0622': '/audio/madd/00-aa.mp3', // آ (ئا) — long alif
 };
 
 const MADD_MARKS: Record<string, string> = { '\u064E\u0627': 'aa', '\u0650\u064A': 'ii', '\u064F\u0648': 'uu' };
