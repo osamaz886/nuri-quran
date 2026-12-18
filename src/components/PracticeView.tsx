@@ -352,7 +352,11 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             covered >= wordList.length * 0.8 &&
             maxEnd <= durMs + 500 &&
             maxEnd >= durMs * 0.45;
-          if (segsTrusted) {
+          // Husary (Muallim): the downloaded word timings drift in the middle of the ayah,
+          // so follow the real pauses of the audio that is playing instead.
+          const preferAudio = reciterRef.current === 12 && !streamRange && Boolean(handle.src);
+          const safeFallback = () => (segsTrusted ? buildFromSegments(durMs) : buildProportional(0, durMs));
+          if (segsTrusted && !preferAudio) {
             timeline = buildFromSegments(durMs);
           } else if (streamRange) {
             timeline = buildProportional(streamRange.s, streamRange.e);
@@ -360,10 +364,10 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             probingOnsets = true;
             detectWordOnsets(handle.src, weights)
               .then((detected) => {
-                timeline = detected || buildProportional(0, handle.duration * 1000);
+                timeline = detected || safeFallback();
               })
               .catch(() => {
-                timeline = buildProportional(0, handle.duration * 1000);
+                timeline = safeFallback();
               });
           } else {
             timeline = buildProportional(0, handle.duration * 1000);
