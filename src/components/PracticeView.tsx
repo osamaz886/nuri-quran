@@ -94,7 +94,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const [activeWordIdx, setActiveWordIdx] = useState<number | null>(null);
   // position used only for auto-scrolling (works for every reciter, even when no mark is shown)
   const [scrollWordIdx, setScrollWordIdx] = useState<number | null>(null);
-  const [repeatMode, setRepeatMode] = useState(0); // 0=1x, 1=2x, 2=3x, 3=continuous
+  const [repeatMode, setRepeatMode] = useState(3); // 0=1x, 1=2x, 2=3x, 3=continuous (default)
   const [wordByWord, setWordByWord] = useState(false);
   const [speed, setSpeed] = useState<1 | 0.75>(1);
   const [statusMsg, setStatusMsg] = useState('');
@@ -119,6 +119,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const mainHandleRef = useRef<ActiveAudioHandle | null>(null);
   // where the reciter was when the user tapped a word, so recitation can continue from there
   const resumeRef = useRef<{ surah: number; ayah: number; reciter: number; ms: number } | null>(null);
+  const pausedRef = useRef<{ surah: number; ayah: number; reciter: number; ms: number } | null>(null);
   const playFullAyahRef = useRef<(rec?: number, startAtMs?: number) => Promise<void>>(async () => {});
 
   const autoContinueRef = useRef<{ surah: number; ayah: number; pending: boolean }>({
@@ -142,6 +143,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     setWords([]);
     setActiveWordIdx(null);
     resumeRef.current = null;
+    pausedRef.current = null;
     fetchCachedJson<{ verse?: { words?: QuranWord[] } }>(
       `${QURAN_API}/verses/by_key/${surah}:${ayah}?words=true&word_fields=text_uthmani`
     )
@@ -855,7 +857,31 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
 
         <button
           type="button"
-          onClick={() => (playing ? stopPlayback() : playFullAyah())}
+          onClick={() => {
+            if (playing) {
+              // Remember where the reciter was so ▶ carries on from there, not from the start
+              const h = getActiveAudioHandle();
+              pausedRef.current = null;
+              if (h && h === mainHandleRef.current && !h.ended && !wbwRef.current) {
+                const pos = h.currentTime * 1000;
+                const durMs = Number.isFinite(h.duration) ? h.duration * 1000 : Infinity;
+                if (pos > 400 && pos < durMs - 400) {
+                  pausedRef.current = { surah, ayah, reciter: reciterRef.current, ms: Math.max(0, pos - 150) };
+                }
+              }
+              const keep = pausedRef.current;
+              stopPlayback();
+              pausedRef.current = keep;
+            } else {
+              const p = pausedRef.current;
+              pausedRef.current = null;
+              if (p && p.surah === surah && p.ayah === ayah && p.reciter === reciterRef.current) {
+                playFullAyah(p.reciter, p.ms);
+              } else {
+                playFullAyah();
+              }
+            }
+          }}
           aria-label="Play or pause"
           className="h-[72px] w-[72px] cursor-pointer rounded-full border-0 bg-[var(--em)] text-3xl text-white shadow-[0_8px_20px_rgba(16,185,129,0.5)]"
         >
