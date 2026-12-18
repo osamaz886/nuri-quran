@@ -176,8 +176,10 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   // Auto-scroll both Arabic ayah and Kurdish transliteration to follow the reciter
   // (uses the hidden scroll position, so it also works for reciters without a mark)
   useEffect(() => {
-    const idx = scrollWordIdx !== null ? scrollWordIdx : activeWordIdx;
-    if (idx === null || idx < 0) return;
+    const cur = scrollWordIdx !== null ? scrollWordIdx : activeWordIdx;
+    if (cur === null || cur < 0) return;
+    // Look one word ahead so the text is already in view when the reciter reaches it
+    const idx = Math.min(cur + 1, Math.max(0, words.length - 1));
     let pageScrolled = false;
     for (const container of [ayahRef.current, trRef.current]) {
       if (!container) continue;
@@ -187,7 +189,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
         const cr = container.getBoundingClientRect();
         const er = el.getBoundingClientRect();
         container.scrollTo({
-          top: container.scrollTop + (er.top - cr.top) - (container.clientHeight - er.height) / 2,
+          top: container.scrollTop + (er.top - cr.top) - container.clientHeight * 0.35,
           behavior: 'smooth',
         });
       } else if (!pageScrolled) {
@@ -199,7 +201,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
         }
       }
     }
-  }, [scrollWordIdx, activeWordIdx]);
+  }, [scrollWordIdx, activeWordIdx, words.length]);
 
   useEffect(() => {
     if (!playing) setScrollWordIdx(null);
