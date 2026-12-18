@@ -353,6 +353,17 @@ export async function fetchAyahAudioTiming(reciterId: number, surah: number, aya
   return { url: getEveryAyahUrl(reciterId, surah, ayah), seg: [] };
 }
 
+/** Warm the caches for an ayah that will play soon (timing JSON + decoded audio) so switching is instant. */
+export async function prefetchAyahAudio(reciterId: number, surah: number, ayah: number): Promise<void> {
+  try {
+    const timing = await fetchAyahAudioTiming(reciterId, surah, ayah);
+    if (timing.stream || !timing.url) return;
+    await decodeUrlBuffer(`url:${timing.url}`, timing.url);
+  } catch {
+    // best effort only
+  }
+}
+
 export function parseSegments(raw: (number | string)[][]): SegItem[] {
   const mapped = raw
     .map((x) => ({

@@ -7,6 +7,7 @@ import {
   detectWordOnsetsSafe,
   parseSegmentsRaw,
   buildRepeatEvents,
+  prefetchAyahAudio,
   estimateWordWeights,
   fetchAyahAudioTiming,
   getActiveAudioHandle,
@@ -119,6 +120,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   const mainHandleRef = useRef<ActiveAudioHandle | null>(null);
   // where the reciter was when the user tapped a word, so recitation can continue from there
   const resumeRef = useRef<{ surah: number; ayah: number; reciter: number; ms: number } | null>(null);
+  const userScrollUntil = useRef(0);
   const pausedRef = useRef<{ surah: number; ayah: number; reciter: number; ms: number } | null>(null);
   const playFullAyahRef = useRef<(rec?: number, startAtMs?: number) => Promise<void>>(async () => {});
 
@@ -175,11 +177,42 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     }
   }, [active]);
 
+  // If the student scrolls by hand, leave the scroll alone for a few seconds (never fight the finger)
+  useEffect(() => {
+    const mark = () => {
+      userScrollUntil.current = Date.now() + 4000;
+    };
+    window.addEventListener('touchmove', mark, { passive: true, capture: true });
+    window.addEventListener('wheel', mark, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener('touchmove', mark, { capture: true } as EventListenerOptions);
+      window.removeEventListener('wheel', mark, { capture: true } as EventListenerOptions);
+    };
+  }, []);
+
+  // Pre-load the NEXT ayah (text + audio) so moving on is instant
+  useEffect(() => {
+    if (!active || loading || !words.length) return;
+    let nS = surah;
+    let nA = ayah + 1;
+    if (ayah >= totalAyahs) {
+      if (surah >= 114) return;
+      nS = surah + 1;
+      nA = 1;
+    }
+    const t = setTimeout(() => {
+      fetchCachedJson(`${QURAN_API}/verses/by_key/${nS}:${nA}?words=true&word_fields=text_uthmani`).catch(() => {});
+      prefetchAyahAudio(reciterRef.current, nS, nA);
+    }, 600);
+    return () => clearTimeout(t);
+  }, [active, loading, words, surah, ayah, totalAyahs, reciter]);
+
   // Auto-scroll both Arabic ayah and Kurdish transliteration to follow the reciter
   // (uses the hidden scroll position, so it also works for reciters without a mark)
   useEffect(() => {
     const cur = scrollWordIdx !== null ? scrollWordIdx : activeWordIdx;
     if (cur === null || cur < 0) return;
+    if (Date.now() < userScrollUntil.current) return;
     // Look one word ahead so the text is already in view when the reciter reaches it
     const idx = Math.min(cur + 1, Math.max(0, words.length - 1));
     let pageScrolled = false;
