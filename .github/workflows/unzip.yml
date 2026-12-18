@@ -12,10 +12,19 @@ jobs:
         run: |
           unzip -o noori-quran-pwa.zip
           rm noori-quran-pwa.zip
+      - name: Cleanup unused files
+        run: |
+          if [ -f cleanup.txt ]; then
+            while IFS= read -r p; do
+              case "$p" in ""|/*|*..*|.git*|.github*|src*|api*|index.html|package.json) continue;; esac
+              rm -rf -- "$p"
+            done < cleanup.txt
+            rm -f cleanup.txt
+          fi
       - name: Commit
         run: |
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git add -A
-          git commit -m "Unzip project"
+          git commit -m "Unzip project" || echo "nothing to commit"
           git push
