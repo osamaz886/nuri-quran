@@ -345,7 +345,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
         }
 
         if (!events && !timeline && !probingOnsets && Number.isFinite(handle.duration) && handle.duration > 0) {
-          if (reciterRef.current === 12 && !streamRange && rawSegs.length > 0) {
+          if (false && rawSegs.length > 0) {
             const dMs = handle.duration * 1000;
             let mx = 0;
             for (const sg of rawSegs) if (sg.e > mx) mx = sg.e;
@@ -395,7 +395,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             maxEnd >= durMs * 0.45;
           // Husary (Muallim): the downloaded word timings drift in the middle of the ayah,
           // so follow the real pauses of the audio that is playing instead.
-          const preferAudio = reciterRef.current === 12 && !streamRange && Boolean(handle.src);
+          const preferAudio = false;
           const safeFallback = () => (segsTrusted ? buildFromSegments(durMs) : buildProportional(0, durMs));
           if (segsTrusted && !preferAudio) {
             timeline = buildFromSegments(durMs);
@@ -578,7 +578,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
           if (tok !== getAudioToken()) return;
           const resumeHere = resuming && r === 0;
           if (!resumeHere) {
-            setActiveWordIdx(rec === 12 ? 0 : null);
+            setActiveWordIdx(null);
             setScrollWordIdx(0);
           }
           const streamRange =
@@ -592,8 +592,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             speedRef.current,
             (handle, segs) => {
               mainHandleRef.current = handle;
-              // Mark shown only for Husary (Muallim); every reciter still auto-scrolls.
-              startWordTracker(handle, segs, tok, words, kurdishTokens, streamRange, rec === 12, parseSegmentsRaw(timing.seg || []));
+              // No automatic mark for any reciter (tap a word to hear it); every reciter still auto-scrolls.
+              startWordTracker(handle, segs, tok, words, kurdishTokens, streamRange, false, []);
             },
             startAt
           );
