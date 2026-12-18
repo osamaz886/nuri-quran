@@ -588,6 +588,49 @@ export async function detectWordOnsets(url: string, weights: number[]): Promise<
   return starts;
 }
 
+/**
+ * Safe version for Husary (Muallim): uses the real pauses of the audio, but never lets a word
+ * start much EARLIER than its proportional place in the actual speech span, so the mark can
+ * not run ahead of the reciter. It may only trail a little behind.
+ */
+export async function detectWordOnsetsSafe(url: string, weights: number[]): Promise<number[] | null> {
+  const env = await getEnergyEnvelope(url);
+  if (!env || !weights.length) return null;
+  const fr = env.fr;
+  const n = fr.length;
+  let peak = 0;
+  for (let i = 0; i < n; i++) if (fr[i] > peak) peak = fr[i];
+  if (!(peak > 0)) return null;
+  const thresh = peak * 0.07;
+  let sIdx = 0;
+  while (sIdx < n && fr[sIdx] < thresh) sIdx++;
+  let eIdx = n - 1;
+  while (eIdx > sIdx && fr[eIdx] < thresh) eIdx--;
+  const startMs = sIdx * 10;
+  const endMs = (eIdx + 1) * 10;
+  const span = Math.max(300, endMs - startMs);
+  const totalW = weights.reduce((a, b) => a + b, 0) || 1;
+  const prop: number[] = [];
+  let acc = 0;
+  for (const w of weights) {
+    prop.push(startMs + (acc / totalW) * span);
+    acc += w;
+  }
+  const det = computeWordOnsets(env, weights);
+  if (!det || det.length !== weights.length) return prop;
+  const out: number[] = [];
+  for (let i = 0; i < weights.length; i++) {
+    const wordLen = (Math.max(weights[Math.max(0, i - 1)], weights[i]) / totalW) * span;
+    const lo = prop[i] - 0.15 * wordLen; // may not run ahead
+    const hi = prop[i] + 0.45 * wordLen; // may trail a bit
+    let v = Math.min(hi, Math.max(lo, det[i]));
+    if (i > 0 && v < out[i - 1] + 60) v = out[i - 1] + 60;
+    out.push(v);
+  }
+  out[0] = startMs;
+  return out;
+}
+
 export function estimateWordWeights(words: string[]): number[] {
   if (!words.length) return [1];
   try {

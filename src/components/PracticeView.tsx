@@ -4,7 +4,7 @@ import type { KurdishToken, Lang, QuranWord, SurahChapter } from '../types/quran
 import {
   type ActiveAudioHandle,
   type SegItem,
-  detectWordOnsets,
+  detectWordOnsetsSafe,
   estimateWordWeights,
   fetchAyahAudioTiming,
   getActiveAudioHandle,
@@ -324,7 +324,7 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
         setScrollWordIdx(i);
         if (showMark) setActiveWordIdx(i);
       };
-      const latencyMs = handle._wa ? 35 : 210;
+      let latencyMs = handle._wa ? 35 : 210;
 
       const tick = () => {
         if (token !== getAudioToken() || getActiveAudioHandle() !== handle || handle.ended) return;
@@ -362,7 +362,8 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             timeline = buildProportional(streamRange.s, streamRange.e);
           } else if (handle.src) {
             probingOnsets = true;
-            detectWordOnsets(handle.src, weights)
+            latencyMs += 120; // mark trails the reciter slightly, never leads
+            detectWordOnsetsSafe(handle.src, weights)
               .then((detected) => {
                 timeline = detected || safeFallback();
               })
